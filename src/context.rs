@@ -26,22 +26,40 @@ thread_local! {
     static CURRENT: RefCell<Option<Current>> = const { RefCell::new(None) };
 }
 
+// Dropping a closure can run user code (notably a rejected spawn's future).
+// Keep it outside the TLS borrow on the no-context path. Thread-local
+// destructors running after CURRENT was destroyed are external callers too.
+fn inspect<T>(f: impl FnOnce(&Current) -> T) -> Option<T> {
+    let mut action = Some(f);
+    CURRENT
+        .try_with(|cell| {
+            let current = cell.borrow();
+            let current = current.as_ref()?;
+            Some(action.take().unwrap()(current))
+        })
+        .ok()
+        .flatten()
+}
+
 /// Physical worker executing the current poll, or `None` outside a worker.
 /// IDs are zero-based and local to one runtime.
 pub fn worker_id() -> Option<usize> {
-    CURRENT.with_borrow(|c| c.as_ref().and_then(|c| c.worker))
+    inspect(|c| c.worker).flatten()
 }
 
 pub(crate) fn current() -> Option<Handle> {
-    CURRENT.with_borrow(|c| c.as_ref().map(|c| c.handle.clone()))
+    inspect(|c| c.handle.clone())
 }
 
 pub(crate) fn local_worker(core: &Arc<Core>) -> Option<usize> {
-    CURRENT.with_borrow(|c| {
-        c.as_ref()
-            .filter(|c| Arc::ptr_eq(&c.handle.core, core))
-            .and_then(|c| c.worker)
+    inspect(|c| {
+        if Arc::ptr_eq(&c.handle.core, core) {
+            c.worker
+        } else {
+            None
+        }
     })
+    .flatten()
 }
 
 pub(crate) fn enter<T>(handle: &Handle, worker: Option<usize>, f: impl FnOnce() -> T) -> T {
@@ -65,14 +83,11 @@ pub(crate) fn enter<T>(handle: &Handle, worker: Option<usize>, f: impl FnOnce() 
 // Low-rate roots spread evenly. Once a caller has produced a full burst
 // without suspending, place small contiguous groups on the same owner.
 // Every item is published immediately, even if the caller then blocks.
-pub(crate) fn root_owner(core: &Core, next: impl FnOnce() -> usize) -> usize {
-    CURRENT.with_borrow(|c| {
-        let Some(c) = c
-            .as_ref()
-            .filter(|c| c.worker.is_none() && std::ptr::eq(Arc::as_ptr(&c.handle.core), core))
-        else {
+pub(crate) fn root_owner(core: &Core, next: impl Fn() -> usize) -> usize {
+    inspect(|c| {
+        if c.worker.is_some() || !std::ptr::eq(Arc::as_ptr(&c.handle.core), core) {
             return next();
-        };
+        }
         let mut a = c.admission.get();
         if a.remaining == 0 {
             a.owner = next();
@@ -86,16 +101,12 @@ pub(crate) fn root_owner(core: &Core, next: impl FnOnce() -> usize) -> usize {
         c.admission.set(a);
         a.owner
     })
+    .unwrap_or_else(next)
 }
 
 // Avoid a contended reference-count operation on every nested spawn.
 pub(crate) fn with_current<T>(f: impl FnOnce(&Handle, Option<usize>) -> T) -> T {
-    CURRENT.with_borrow(|c| {
-        let c = c
-            .as_ref()
-            .expect("unslow::spawn requires an Unslow runtime context");
-        f(&c.handle, c.worker)
-    })
+    inspect(|c| f(&c.handle, c.worker)).expect("unslow::spawn requires an Unslow runtime context")
 }
 
 struct Notify {
@@ -130,13 +141,11 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     let mut context = Context::from_waker(&waker);
     let mut future = pin!(future);
     loop {
-        CURRENT.with_borrow(|c| {
-            if let Some(c) = c {
-                c.admission.set(Admission {
-                    burst: c.admission.get().issued >= c.handle.core.config.overload,
-                    ..Admission::default()
-                });
-            }
+        inspect(|c| {
+            c.admission.set(Admission {
+                burst: c.admission.get().issued >= c.handle.core.config.overload,
+                ..Admission::default()
+            });
         });
         if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
             return value;
