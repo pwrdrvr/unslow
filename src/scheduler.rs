@@ -405,11 +405,18 @@ impl Core {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        let id = worker.unwrap_or_else(|| self.next.fetch_add(1, Relaxed)) % self.lanes.len();
+        let Some(worker) = worker else {
+            let id = crate::context::root_owner(self, || {
+                self.next.fetch_add(1, Relaxed) % self.lanes.len()
+            });
+            return self.lanes[id].inject(future, &self.stopping);
+        };
+        let id = if worker < self.lanes.len() {
+            worker
+        } else {
+            worker % self.lanes.len()
+        };
         let lane = &self.lanes[id];
-        if worker.is_none() {
-            return lane.inject(future, &self.stopping);
-        }
         let mut q = lock(&lane.queue);
         if q.closed || self.stopping.load(Acquire) {
             return Err(future);

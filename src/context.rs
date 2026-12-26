@@ -1,6 +1,6 @@
 use crate::runtime::Handle;
 use crate::scheduler::Core;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
@@ -11,6 +11,15 @@ use std::thread::{self, Thread};
 struct Current {
     handle: Handle,
     worker: Option<usize>,
+    admission: Cell<Admission>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Admission {
+    issued: usize,
+    remaining: usize,
+    owner: usize,
+    burst: bool,
 }
 
 thread_local! {
@@ -48,8 +57,35 @@ pub(crate) fn enter<T>(handle: &Handle, worker: Option<usize>, f: impl FnOnce() 
     let _reset = Reset(CURRENT.replace(Some(Current {
         handle: handle.clone(),
         worker,
+        admission: Cell::default(),
     })));
     f()
+}
+
+// Low-rate roots spread evenly. Once a caller has produced a full burst
+// without suspending, place small contiguous groups on the same owner.
+// Every item is published immediately, even if the caller then blocks.
+pub(crate) fn root_owner(core: &Core, next: impl FnOnce() -> usize) -> usize {
+    CURRENT.with_borrow(|c| {
+        let Some(c) = c
+            .as_ref()
+            .filter(|c| c.worker.is_none() && std::ptr::eq(Arc::as_ptr(&c.handle.core), core))
+        else {
+            return next();
+        };
+        let mut a = c.admission.get();
+        if a.remaining == 0 {
+            a.owner = next();
+            if a.burst || a.issued >= core.config.overload {
+                a.remaining = core.config.overload.min(32) - 1;
+            }
+        } else {
+            a.remaining -= 1;
+        }
+        a.issued = a.issued.saturating_add(1);
+        c.admission.set(a);
+        a.owner
+    })
 }
 
 // Avoid a contended reference-count operation on every nested spawn.
@@ -94,6 +130,14 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     let mut context = Context::from_waker(&waker);
     let mut future = pin!(future);
     loop {
+        CURRENT.with_borrow(|c| {
+            if let Some(c) = c {
+                c.admission.set(Admission {
+                    burst: c.admission.get().issued >= c.handle.core.config.overload,
+                    ..Admission::default()
+                });
+            }
+        });
         if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
             return value;
         }
