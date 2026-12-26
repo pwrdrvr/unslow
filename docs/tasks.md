@@ -91,6 +91,11 @@ intentionally leaked. Rust's aborting panic mode, process termination and
 a destructor that itself panics while unwinding cannot be recovered this
 way. A permanently blocked poll cannot be interrupted.
 
+The [Linux sanitizer report](../evidence/sanitizers/README.md) includes an
+unresolved ThreadSanitizer warning in socket registration with the optional
+Tokio driver. A separate stock Tokio control reproduced the same frames.
+The default executor passed its ThreadSanitizer run.
+
 Run the default and optional-driver suites in release and debug profiles.
 These Miri checks exercise selected transitions and the finite sharing
 rules. They need the nightly Miri component and do not exhaust all possible
