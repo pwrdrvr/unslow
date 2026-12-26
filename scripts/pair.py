@@ -29,14 +29,12 @@ def main():
             case, jobs, clients, width, rounds = bench.PROFILES[profile]
             for label, binary in (builds if trial % 2 == 0 else reversed(builds)):
                 command = [binary, engine, case, cpu, jobs, clients, width, rounds]
+                before = bench.host_ticks()
                 out = subprocess.check_output(list(map(str, command)), text=True, timeout=180)
+                counts = bench.host_delta(before, bench.host_ticks())
                 row, = csv.DictReader(out.splitlines())
-                keys = ("engine", "case", "budget", "jobs", "clients", "width", "rounds")
-                for key, expected in zip(keys, command[1:]):
-                    if row[key] != str(expected):
-                        raise ValueError(f"mismatched {key} in {command}")
-                if int(row["owners"]) != cpu or int(row["workers"]) != cpu * (4 if engine == "unslow4" else 1):
-                    raise ValueError(f"wrong pool size in {command}")
+                row.update(counts)
+                bench.validate_row(row, profile, cpu, engine, jobs)
                 if checksums.setdefault(profile, row["checksum"]) != row["checksum"]:
                     raise ValueError(f"checksum mismatch in {command}")
                 row.setdefault("mach_calls", "")

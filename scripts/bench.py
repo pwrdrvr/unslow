@@ -2,6 +2,7 @@
 """Run the same release binary in fresh processes, rotating scheduler order."""
 import argparse
 import csv
+import math
 from pathlib import Path
 import statistics
 import subprocess
@@ -19,8 +20,105 @@ PROFILES = {
 }
 ENGINES = ["tokio", "unslow1", "unslow4"]
 
+# Separate fixed-work check in addition to the per-index oracle in compare.
+CHECKSUMS = {
+    "chain": 14800056920837877979, "compute": 10643188468226410664,
+    "fanout": 11329707432125393952, "yield": 6095656275165708280,
+    "skew": 10643188468226410664, "inject": 2767646828011896784,
+    "echo": 13639409967433822518,
+}
+
+
+def host_ticks(path=Path("/proc/stat")):
+    """Guest-wide CPU ticks. Exclude duplicate guest and guest_nice fields."""
+    if sys.platform != "linux":
+        return None
+    try:
+        with path.open() as f:
+            values = f.readline().split()
+        if len(values) >= 9 and values[0] == "cpu":
+            return tuple(map(int, values[1:9]))
+    except (ValueError, OSError):
+        pass
+    return None
+
+
+def host_delta(start, end):
+    if start and end:
+        delta = [b - a for a, b in zip(start, end)]
+        if min(delta) >= 0 and sum(delta):
+            return {"host_ticks": sum(delta), "steal_ticks": delta[-1]}
+    return {"host_ticks": "", "steal_ticks": ""}
+
+
+def require(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+def validate_row(row, profile, cpu, engine, jobs):
+    case, fixed, clients, width, rounds = PROFILES[profile]
+    workers = cpu * (4 if engine == "unslow4" else 1)
+    expected = dict(engine=engine, case=case, budget=cpu, workers=workers,
+                    owners=cpu, jobs=jobs, clients=clients, width=width, rounds=rounds)
+    for key, value in expected.items():
+        require(row[key] == str(value), f"wrong {key} for {profile} {engine} at {cpu}")
+    if jobs == fixed:
+        require(int(row["checksum"]) == CHECKSUMS[profile], f"wrong {profile} checksum")
+    wall = int(row["wall_ns"])
+    user, system = int(row["user_us"]), int(row["sys_us"])
+    require(wall > 0 and min(user, system) >= 0, "invalid process window")
+    for name, value in (("cpu_ns_job", 1000 * (user + system) / jobs),
+                        ("jobs_sec", 1e9 * jobs / wall),
+                        ("cores", 1000 * (user + system) / wall)):
+        require(math.isclose(float(row[name]), value, abs_tol=0.00051), f"invalid {name}")
+    times = [int(row[k]) for k in ("p50_ns", "p95_ns", "p99_ns", "p999_ns", "max_ns")]
+    require(0 <= min(times) and times == sorted(times), "invalid latency percentiles")
+    if row.get("host_ticks") or row.get("steal_ticks"):
+        total, steal = int(row["host_ticks"]), int(row["steal_ticks"])
+        require(total > 0 and 0 <= steal <= total, "invalid guest CPU interval")
+    if engine != "tokio":
+        expected_spawns = {"chain": clients + 2 * jobs, "fanout": clients + jobs,
+                           "yield": clients, "inject": jobs, "echo": 2 * clients}[case]
+        require(int(row["spawns"]) == expected_spawns, "wrong task count")
+        parts = [int(row[f"{kind}_moves"]) for kind in ("overload", "delay", "stall")]
+        require(min(parts) >= 0 and sum(parts) == int(row["moves"]), "wrong move count")
+        require(int(row["polls"]) >= max(expected_spawns, sum(parts)), "invalid poll count")
+
+
+def validate_matrix(rows):
+    require(rows, "empty experiment")
+    seen, positions, checksums, scales = set(), set(), {}, set()
+    for r in rows:
+        profile, engine = r["profile"], r["engine"]
+        trial, position, cpu, jobs = map(int, (r["trial"], r["position"], r["budget"], r["jobs"]))
+        require(profile in PROFILES and engine in ENGINES and min(trial, cpu, jobs) > 0,
+                "bad trial or profile")
+        validate_row(r, profile, cpu, engine, jobs)
+        scale, extra = divmod(jobs, PROFILES[profile][1])
+        scales.add(scale)
+        require(not extra and len(scales) == 1, "unequal work scales")
+        require(checksums.setdefault(profile, r["checksum"]) == r["checksum"], "unmatched result")
+        key = profile, cpu, trial
+        require((key, engine) not in seen and (key, position) not in positions, "duplicate trial")
+        require(1 <= position <= len(ENGINES), "invalid run order")
+        seen.add((key, engine))
+        positions.add((key, position))
+    cpus = {int(r["budget"]) for r in rows}
+    last = max(int(r["trial"]) for r in rows)
+    require(len(seen) == len(checksums) * len(cpus) * last * len(ENGINES),
+            "incomplete engine, budget or trial set")
+
+
+def engine_order(trial):
+    # Three rotations followed by their reverses balance predecessor effects.
+    offset = trial % len(ENGINES)
+    order = ENGINES[offset:] + ENGINES[:offset]
+    return order[::-1] if trial // len(ENGINES) % 2 else order
+
 
 def summarize(rows):
+    validate_matrix(rows)
     print("profile   cpu engine   ns/job   Mjob/s  p99 us p999 us   csw   edges resumes  moves")
     for profile in dict.fromkeys(r["profile"] for r in rows):
         group = [r for r in rows if r["profile"] == profile]
@@ -49,15 +147,15 @@ def collect(args):
                 case, jobs, clients, width, rounds = PROFILES[profile]
                 jobs *= args.scale
                 for cpu in args.cpus:
-                    order = trial % len(ENGINES)
-                    for position, engine in enumerate(ENGINES[order:] + ENGINES[:order]):
+                    for position, engine in enumerate(engine_order(trial)):
                         command = [args.binary, engine, case, cpu, jobs, clients, width, rounds]
+                        start = host_ticks()
                         result = subprocess.run(list(map(str, command)), text=True,
                                                 stdout=subprocess.PIPE, check=True, timeout=180)
+                        counts = host_delta(start, host_ticks())
                         row, = csv.DictReader(result.stdout.splitlines())
-                        assert row["engine"] == engine and int(row["jobs"]) == jobs
-                        assert int(row["owners"]) == cpu
-                        assert int(row["workers"]) == (4 * cpu if engine == "unslow4" else cpu)
+                        row.update(counts)
+                        validate_row(row, profile, cpu, engine, jobs)
                         if checksums.setdefault(profile, row["checksum"]) != row["checksum"]:
                             raise ValueError(f"unmatched checksum for {profile}, {cpu}, {engine}")
                         row = {"profile": profile, "trial": trial + 1, "position": position + 1, **row}
@@ -87,6 +185,8 @@ def main():
     else:
         if min([args.repeat, args.scale, *args.cpus]) < 1:
             parser.error("repeat, scale and cpus must be positive")
+        if any(len(set(seq)) != len(seq) for seq in (args.cpus, args.profiles)):
+            parser.error("budgets and profiles must be unique")
         summarize(collect(args))
 
 
