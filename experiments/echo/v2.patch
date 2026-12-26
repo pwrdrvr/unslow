@@ -1,0 +1,217 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -11,0 +12,11 @@
++// Below this backlog a separate wait can cost more than another wake.
++#[cfg(feature = "tokio")]
++const IO_BATCH: usize = 8;
++
++#[cfg(feature = "tokio")]
++thread_local! {
++    // Identity hint only, never dereferenced. Only the dedicated driver
++    // consumes its own hint. Its Weak keeps the address unique.
++    static IO_BATCH_SOURCE: std::cell::Cell<*const Core> = const { std::cell::Cell::new(std::ptr::null()) };
++}
++
+@@ -33,0 +45,2 @@
++    #[cfg(feature = "tokio")]
++    drained: Condvar,
+@@ -130,0 +144,4 @@
++    #[cfg(feature = "tokio")]
++    io_waiting: bool,
++    #[cfg(feature = "tokio")]
++    io_turn: Option<u64>,
+@@ -390,0 +408,6 @@
++        // Only a wake from this runtime's driver can request a batch.
++        // CPU submissions and wakes on unrelated threads need no delay.
++        #[cfg(feature = "tokio")]
++        if !self.monitored() && q.depth() >= IO_BATCH {
++            let _ = IO_BATCH_SOURCE.try_with(|source| source.set(self.core.as_ptr()));
++        }
+@@ -495,0 +519,4 @@
++                    #[cfg(feature = "tokio")]
++                    if q.io_waiting {
++                        self.drained.notify_one();
++                    }
+@@ -534,0 +562,2 @@
++                        #[cfg(feature = "tokio")]
++                        drained: Condvar::new(),
+@@ -549,0 +579,28 @@
++    // Let a single worker drain a ready batch before the driver rearms
++    // its wait. The ordinary enqueue and worker wake happen immediately.
++    // Never require a poll to return: one timeout per observed turn, with
++    // no retry on timeout or spurious wake.
++    #[cfg(feature = "tokio")]
++    pub(crate) fn before_io_park(owner: &Weak<Self>) {
++        if IO_BATCH_SOURCE.take() != owner.as_ptr() {
++            return;
++        }
++        let Some(core) = owner.upgrade() else {
++            return;
++        };
++        let lane = &core.lanes[0];
++        let Ok(mut q) = lane.queue.try_lock() else {
++            return;
++        };
++        if q.closed || q.depth() < IO_BATCH || q.io_turn == Some(q.stats.polls) {
++            return;
++        }
++        q.io_turn = Some(q.stats.polls);
++        q.io_waiting = true;
++        let (mut q, _) = lane
++            .drained
++            .wait_timeout(q, Duration::from_micros(64))
++            .unwrap_or_else(|e| e.into_inner());
++        q.io_waiting = false;
++    }
++
+@@ -680,0 +738,4 @@
++            #[cfg(feature = "tokio")]
++            if q.io_waiting {
++                lane.drained.notify_one();
++            }
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -8,0 +9,2 @@
++#[cfg(feature = "tokio")]
++use std::sync::{OnceLock, Weak};
+@@ -178 +180,6 @@
+-        let driver = self.drivers.then(Driver::new).transpose()?;
++        let owner = (self.drivers && config.workers == 1).then(|| Arc::new(OnceLock::new()));
++        #[cfg(feature = "tokio")]
++        let driver = self
++            .drivers
++            .then(|| Driver::new(owner.clone()))
++            .transpose()?;
+@@ -183,0 +191,4 @@
++        #[cfg(feature = "tokio")]
++        if let Some(owner) = owner {
++            let _ = owner.set(Arc::downgrade(&core));
++        }
+@@ -410 +421 @@
+-    fn new() -> io::Result<Self> {
++    fn new(owner: Option<Arc<OnceLock<Weak<Core>>>>) -> io::Result<Self> {
+@@ -416,4 +427,9 @@
+-                match tokio::runtime::Builder::new_current_thread()
+-                    .enable_all()
+-                    .build()
+-                {
++                let mut builder = tokio::runtime::Builder::new_current_thread();
++                if let Some(owner) = owner {
++                    builder.on_thread_park(move || {
++                        if let Some(core) = owner.get() {
++                            Core::before_io_park(core);
++                        }
++                    });
++                }
++                match builder.enable_all().build() {
+--- a/tests/compatibility.rs
++++ b/tests/compatibility.rs
+@@ -83,0 +84,108 @@
++
++#[test]
++fn driver_services_timers_while_a_worker_is_blocked_with_a_backlog() {
++    use std::sync::mpsc;
++    use std::time::Duration;
++
++    let limit = Duration::from_secs(3);
++    let rt = unslow::Builder::new_multi_thread()
++        .worker_threads(1)
++        .enable_all()
++        .build()
++        .unwrap();
++    let (address, listening) = mpsc::channel();
++    let accept = rt.spawn(async move {
++        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++        address.send(listener.local_addr().unwrap()).unwrap();
++        listener.accept().await.unwrap();
++        assert_eq!(unslow::worker_id(), Some(0));
++    });
++    let addr = listening.recv_timeout(limit).unwrap();
++    let (entered, started) = mpsc::channel();
++    let (release, hold) = mpsc::channel();
++    let parent = rt.spawn(async move {
++        let owner = std::thread::current().id();
++        let mut children = Vec::new();
++        for _ in 0..8 {
++            children.push(unslow::spawn(async move {
++                tokio::time::sleep(Duration::from_millis(1)).await;
++                assert_eq!(Some(0), unslow::worker_id());
++                assert_eq!(std::thread::current().id(), owner);
++            }));
++        }
++        entered.send(()).unwrap();
++        hold.recv_timeout(limit * 2).unwrap();
++        for child in children {
++            child.await.unwrap();
++        }
++    });
++    started.recv_timeout(limit).unwrap();
++    // The readiness wake pushes a ninth task from the reactor itself.
++    // It may defer the next wait, but the worker cannot signal a drain.
++    let _client = std::net::TcpStream::connect_timeout(&addr, limit).unwrap();
++    let deadline = std::time::Instant::now() + limit;
++    while rt.metrics().queued < 9 {
++        assert!(std::time::Instant::now() < deadline);
++        std::thread::sleep(Duration::from_millis(1));
++    }
++    let (tx, rx) = mpsc::channel();
++    std::thread::scope(|scope| {
++        scope.spawn(|| {
++            rt.block_on(async {
++                for _ in 0..3 {
++                    tokio::time::sleep(Duration::from_millis(1)).await;
++                }
++                tx.send(()).unwrap();
++            });
++        });
++        let progress = rx.recv_timeout(limit);
++        let blocked = rt.metrics();
++        release.send(()).unwrap();
++        progress.expect("the driver waited for a blocked poll");
++        assert_eq!((blocked.in_poll, blocked.queued), (1, 9));
++    });
++    unslow::block_on(parent).unwrap();
++    unslow::block_on(accept).unwrap();
++    assert_eq!(rt.metrics().live, 0);
++}
++
++#[test]
++fn readiness_keeps_both_socket_endpoints_on_the_single_worker() {
++    use tokio::io::{AsyncReadExt, AsyncWriteExt};
++    use tokio::net::{TcpListener, TcpStream};
++
++    let rt = unslow::Builder::new_multi_thread()
++        .worker_threads(1)
++        .enable_all()
++        .build()
++        .unwrap();
++    rt.block_on(async {
++        let mut clients = Vec::new();
++        for i in 0..16 {
++            clients.push(unslow::spawn(async move {
++                let owner = std::thread::current().id();
++                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++                let addr = listener.local_addr().unwrap();
++                let server = unslow::spawn(async move {
++                    let (mut stream, _) = listener.accept().await.unwrap();
++                    for _ in 0..32 {
++                        let value = stream.read_u32().await.unwrap();
++                        assert_eq!(std::thread::current().id(), owner);
++                        stream.write_u32(value + 1).await.unwrap();
++                    }
++                });
++                let mut stream = TcpStream::connect(addr).await.unwrap();
++                for j in 0..32 {
++                    stream.write_u32(i + j).await.unwrap();
++                    assert_eq!(stream.read_u32().await.unwrap(), i + j + 1);
++                    assert_eq!(std::thread::current().id(), owner);
++                    assert_eq!(unslow::worker_id(), Some(0));
++                }
++                server.await.unwrap();
++            }));
++        }
++        for client in clients {
++            client.await.unwrap();
++        }
++    });
++}

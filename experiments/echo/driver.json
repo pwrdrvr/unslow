@@ -1,0 +1,23 @@
+{
+  "allowed": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "hashes": {
+    "examples/options.rs": "fd3e61adee9235a8ae2026cd460b0882174d8f8cbfe7a78775e4c6f765462305",
+    "examples/shared/usage.rs": "20ec224216911b997a05af969309ef856b02949a6245be783742d91bb131ed39",
+    "examples/shared/work.rs": "0416d6d1588d9d40b96734e8659753d4ece8d9ed89639ccc620645fb2eb621fc",
+    "examples/timer_body.rs": "6835ee485308b33a566d09070862633e7482b07df606099a6faa4d3c3218252c",
+    "examples/timers.rs": "92a8ea3fd7d03bde08fd6ec2f674792bee60d0300e0b5579920ba75bb7c34e26",
+    "target/release/examples/options": "384fb3a236a2dfe0585ce21370faa6c9b7dd72168cc4363c29f86eeaab01fda7",
+    "target/release/examples/timers": "a0d5ee1e2e3a296de42297f5ac1f930118df5f3178a9061f0ed1bd272e90fbbe"
+  },
+  "revision": "5c75e81c5bff8db3cb44f91d663d9fb0dc3fe57a",
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6"
+}

@@ -1,0 +1,20 @@
+{
+  "allowed_cpus": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "binaries": {
+    "at16": "816d2d6af76b69b5a5a03dfeb9a78c08b03b8af1634a172377005e9863dec426",
+    "at24": "1c2889ec2b936810ad2d38ca57f8db6bc4b27fd8efdd4a64bafa29451970a300",
+    "base": "da42c8c31523b7794d0e9fbb7e0344fe9645e1483e378a2a6dbe9fbed518d950"
+  },
+  "name": "screen",
+  "revision": "e4a7b40623154164742c17bdc1dacad5b040faa3",
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6"
+}

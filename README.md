@@ -83,6 +83,11 @@ blocking pool and returns a stock Tokio join handle. An alias-based spawn
 inside the closure submits back to Unslow. A started blocking closure cannot
 be interrupted by aborting its handle.
 
+For sustained socket traffic on a single queue owner, the optional
+`io_batching(true)` builder setting lets the driver briefly wait while
+the worker drains a busy queue. It defaults to off because it can delay
+unrelated timers and I/O. See the [socket and timer study](experiments/echo/README.md).
+
 ## Matched benchmark
 
 On macOS or Linux with Python 3, run from the repository root.

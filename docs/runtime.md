@@ -163,6 +163,30 @@ does not qualify. This keeps
 an unrelated request from waiting for the previous group's cooldown while
 protecting previously moved tasks from bouncing back.
 
+## Optional single-owner I/O batching
+
+With the `tokio` feature, `enable_all()` starts a dedicated current-thread
+Tokio driver. By default it wakes workers immediately and goes straight
+back to servicing readiness. This can be expensive with one queue owner
+and many concurrent socket exchanges.
+
+`io_batching(true)` is opt-in. It takes effect only with a driver and one
+owner, including the case where more workers are parked as reserves.
+Worker notification is still immediate. When the driver thread itself
+wakes a task and the queue reaches 24 ready tasks, it records a
+thread-local hint. Before its next park, the same driver may take a
+single timed wait if the queue is still deep and there has been dequeue
+progress since its last request.
+
+The driver tries the queue lock once. The wait releases the lock.
+Owner drain and shutdown signal the condition variable. A 64 µs timeout
+request lets the driver continue if the poll stalls. No retry occurs on
+a spurious notification, timeout or unchanged poll count. The OS and
+mutex reacquisition can extend elapsed time. Unrelated I/O, timers and
+tasks compiled against stock Tokio can all see additional latency.
+Check `metrics().io_waits` for the number of requested waits. See the
+[socket and timer study](../experiments/echo/README.md) before opting in.
+
 ## Reading counters
 
 `Runtime::metrics()` samples owners one at a time. Treat concurrent snapshots
