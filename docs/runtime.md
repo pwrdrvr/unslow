@@ -236,6 +236,16 @@ and `tokio::task::JoinSet` to Unslow. Dependency code already compiled
 against Tokio, and explicit `::tokio::spawn` in a crate using both, use
 Tokio's scheduler. A stock task blocking the driver can delay all its I/O.
 
+The dedicated thread holds the pool's Unslow submission context while
+driving Tokio, including when Tokio polls a framework's connection task.
+An application handler on that thread can call the alias's `spawn`.
+The child goes to an owner as an external root. Its own descendants inherit
+that owner normally. The original stock task stays on Tokio and sees
+`worker_id() == None`. Both Unslow workers and the dedicated driver
+reject `block_on`, including while another pool is temporarily entered.
+This context does not propagate to other Tokio runtimes, arbitrary
+threads or stock blocking-pool threads. Pass an Unslow `Handle` there.
+
 `Runtime::enter()` and `Handle::enter()` return an `EnterGuard` for
 synchronous setup. While that guard is alive, `Handle::current()` and
 free-standing `spawn` use the selected Unslow runtime. Entering a runtime

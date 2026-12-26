@@ -216,21 +216,9 @@ impl Builder {
     pub fn build(&self) -> io::Result<Runtime> {
         let config = self.config()?;
         #[cfg(feature = "tokio")]
-        let gate = (self.drivers.io && self.io_batching && config.owners == 1)
-            .then(|| Arc::new(IoGate::default()));
-        #[cfg(feature = "tokio")]
-        let driver = (self.drivers.io || self.drivers.time)
-            .then(|| Driver::new(self.drivers, gate.clone()))
-            .transpose()?;
-        let core = Core::new(
-            config,
-            #[cfg(feature = "tokio")]
-            driver.as_ref().map(|d| d.handle.clone()),
-        );
-        #[cfg(feature = "tokio")]
-        if let Some(gate) = gate {
-            core.bind_io(gate);
-        }
+        let (core, driver) = Driver::start(config, self.drivers, self.io_batching)?;
+        #[cfg(not(feature = "tokio"))]
+        let core = Core::new(config);
         let mut runtime = Runtime {
             handle: Handle { core: core.clone() },
             threads: Vec::with_capacity(core.config.workers + 1),
@@ -337,6 +325,12 @@ impl Drop for Runtime {
     fn drop(&mut self) {
         let current = thread::current().id();
         let background = self.background || self.threads.iter().any(|t| t.thread().id() == current);
+        #[cfg(feature = "tokio")]
+        let background = background
+            || self
+                .driver
+                .as_ref()
+                .is_some_and(|d| d.thread.thread().id() == current);
         self.handle.core.close();
         if !background {
             for thread in self.threads.drain(..) {
@@ -346,7 +340,7 @@ impl Drop for Runtime {
         #[cfg(feature = "tokio")]
         if let Some(driver) = self.driver.take() {
             let _ = driver.stop.send(());
-            if !background && driver.thread.thread().id() != current {
+            if !background {
                 let _ = driver.thread.join();
             }
         }
@@ -384,7 +378,7 @@ impl Handle {
         Self::try_current().expect("no current Unslow runtime")
     }
 
-    /// Get the current handle inside a worker, `block_on` or `enter`.
+    /// Get the current handle on a worker, its driver or inside `block_on` or `enter`.
     pub fn try_current() -> Option<Self> {
         context::current()
     }
@@ -410,12 +404,8 @@ impl Handle {
         accepted_or_cancelled(self.core.submit(context::local_worker(&self.core), future))
     }
 
-    /// Run a possibly borrowed future on this thread. Panics on workers.
+    /// Run a possibly borrowed future on this thread. Panics on workers and drivers.
     pub fn block_on<F: Future>(&self, future: F) -> F::Output {
-        assert!(
-            !context::on_worker(),
-            "cannot block_on from an Unslow worker"
-        );
         let _guard = context::guard(self, Scope::BlockOn);
         context::block_on(future)
     }
@@ -485,14 +475,20 @@ impl Metrics {
 
 #[cfg(feature = "tokio")]
 struct Driver {
-    handle: tokio::runtime::Handle,
     stop: tokio::sync::oneshot::Sender<()>,
     thread: thread::JoinHandle<()>,
 }
 
 #[cfg(feature = "tokio")]
 impl Driver {
-    fn new(drivers: Drivers, gate: Option<Arc<IoGate>>) -> io::Result<Self> {
+    fn start(
+        config: Config,
+        drivers: Drivers,
+        batching: bool,
+    ) -> io::Result<(Arc<Core>, Option<Self>)> {
+        if !drivers.io && !drivers.time {
+            return Ok((Core::new(config, None), None));
+        }
         let (ready, receive) = std::sync::mpsc::sync_channel(1);
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let thread = thread::Builder::new()
@@ -505,13 +501,25 @@ impl Driver {
                 if drivers.time {
                     builder.enable_time();
                 }
-                if let Some(gate) = gate {
+                let gate = (drivers.io && batching && config.owners == 1)
+                    .then(|| Arc::new(IoGate::default()));
+                if let Some(gate) = gate.clone() {
                     builder.on_thread_park(move || gate.before_park());
                 }
                 match builder.build() {
                     Ok(rt) => {
-                        let _ = ready.send(Ok(rt.handle().clone()));
-                        let _ = rt.block_on(stopped);
+                        let core = Core::new(config, Some(rt.handle().clone()));
+                        if let Some(gate) = gate {
+                            core.bind_io(gate);
+                        }
+                        // Frameworks may spawn a connection on the stock
+                        // runtime. Keep its polls there while letting handler
+                        // code submit application futures to this pool.
+                        let handle = Handle { core: core.clone() };
+                        let _guard = context::guard(&handle, Scope::Driver);
+                        if ready.send(Ok(core)).is_ok() {
+                            let _ = rt.block_on(stopped);
+                        }
                         rt.shutdown_background();
                     }
                     Err(e) => {
@@ -519,11 +527,7 @@ impl Driver {
                     }
                 }
             })?;
-        let handle = receive.recv().map_err(io::Error::other)??;
-        Ok(Self {
-            handle,
-            stop,
-            thread,
-        })
+        let core = receive.recv().map_err(io::Error::other)??;
+        Ok((core, Some(Self { stop, thread })))
     }
 }

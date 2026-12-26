@@ -75,6 +75,12 @@ sockets and timers. Code compiled against stock `::tokio::spawn`, including in
 third-party dependencies, still schedules on Tokio. Entering a driver context
 does not change that. Use an explicit builder instead of `#[tokio::main]`.
 
+A framework can run its own connection task on the dedicated Tokio thread.
+Application code called there can use the Unslow alias to spawn work on
+the owner pool. The connection itself stays on the driver, so long
+synchronous handlers can delay other connections and timers. On unrelated
+threads, pass an Unslow `Handle` explicitly.
+
 With the `tokio` feature, choose `enable_time()` for timers alone,
 `enable_io()` for sockets alone, or `enable_all()` for both. To register a
 nonblocking socket from synchronous code, use a short scope such as

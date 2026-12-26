@@ -16,11 +16,28 @@ struct Current {
     worker: Option<usize>,
     // Retain the physical worker's identity across a temporary switch of
     // runtimes, including A -> B -> A. A switch cannot make block_on safe.
-    physical: Option<(Arc<Core>, usize)>,
+    physical: Physical,
     depth: usize,
     // Only a block_on caller has poll boundaries limiting a root burst.
     // A synchronous guard can remain active across independent requests.
     admission: Option<Cell<Admission>>,
+}
+
+#[derive(Clone)]
+enum Physical {
+    External,
+    Worker(Arc<Core>, usize),
+    #[cfg(feature = "tokio")]
+    Driver,
+}
+
+impl Physical {
+    fn worker(&self, core: &Arc<Core>) -> Option<usize> {
+        match self {
+            Self::Worker(home, id) if Arc::ptr_eq(home, core) => Some(*id),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -56,20 +73,12 @@ pub fn worker_id() -> Option<usize> {
     inspect(|c| c.worker).flatten()
 }
 
-pub(crate) fn on_worker() -> bool {
-    inspect(|c| c.physical.is_some()).unwrap_or(false)
-}
-
 pub(crate) fn current() -> Option<Handle> {
     inspect(|c| c.handle.clone())
 }
 
 pub(crate) fn local_worker(core: &Arc<Core>) -> Option<usize> {
-    inspect(|c| {
-        let (home, worker) = c.physical.as_ref()?;
-        Arc::ptr_eq(home, core).then_some(*worker)
-    })
-    .flatten()
+    inspect(|c| c.physical.worker(core)).flatten()
 }
 
 /// Restores the previous runtime on drop. Keep this guard on the entering
@@ -107,6 +116,8 @@ impl Drop for EnterGuard<'_> {
 
 pub(crate) enum Scope {
     Worker(usize),
+    #[cfg(feature = "tokio")]
+    Driver,
     BlockOn,
     Synchronous,
 }
@@ -117,15 +128,16 @@ pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
     let (previous, depth) = CURRENT.with_borrow_mut(|slot| {
         let depth = slot.as_ref().map_or(1, |c| c.depth + 1);
         let physical = match scope {
-            Scope::Worker(id) => Some((handle.core.clone(), id)),
-            _ => slot.as_ref().and_then(|c| c.physical.clone()),
+            Scope::Worker(id) => Physical::Worker(handle.core.clone(), id),
+            #[cfg(feature = "tokio")]
+            Scope::Driver => Physical::Driver,
+            _ => slot
+                .as_ref()
+                .map_or(Physical::External, |c| c.physical.clone()),
         };
-        let local = physical
-            .as_ref()
-            .and_then(|(home, id)| Arc::ptr_eq(home, &handle.core).then_some(*id));
         let previous = slot.replace(Current {
             handle: handle.clone(),
-            worker: local,
+            worker: physical.worker(&handle.core),
             physical,
             depth,
             admission: matches!(scope, Scope::BlockOn).then(Cell::default),
@@ -191,9 +203,12 @@ impl Wake for Notify {
 
 /// Run a possibly borrowed, non-`Send` future on the calling thread, without
 /// installing a runtime. Use `Runtime::block_on` for a spawn and driver context.
-/// Panics if called on an Unslow worker.
+/// Panics if called on an Unslow worker or its dedicated Tokio driver.
 pub fn block_on<F: Future>(future: F) -> F::Output {
-    assert!(!on_worker(), "cannot block_on from an Unslow worker");
+    assert!(
+        inspect(|c| matches!(c.physical, Physical::External)).unwrap_or(true),
+        "cannot block_on from an Unslow worker or driver"
+    );
     let notify = Arc::new(Notify {
         thread: thread::current(),
         ready: AtomicBool::new(false),
