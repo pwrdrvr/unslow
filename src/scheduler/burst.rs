@@ -43,6 +43,15 @@ struct Previous {
     service: Service,
 }
 
+impl Previous {
+    // A single extra item above the group limit should not trigger a
+    // full distribution. Give up one local slot for each extra item in
+    // the previous cheap group, down to one block of retained work.
+    fn cheap_reserve(&self, limit: usize) -> usize {
+        (2 * limit).saturating_sub(self.width).max(BLOCK)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Burst {
     producer: u64,
@@ -126,34 +135,34 @@ impl Core {
     #[cold]
     fn at_watermark(&self, q: &mut Queue, depth: usize, turn: u64) {
         let limit = self.group_limit();
-        let fresh = q.burst.check_turn == turn
+        let sent = if q.wide.poll == turn { q.wide.sent } else { 0 };
+        let same_producer = q.burst.check_turn == turn
             && q.burst.producer == turn
-            && q.burst.last_export != turn
-            && q.stats.nested_spawns.wrapping_sub(q.burst.before) == depth as u64;
-        if fresh {
-            if depth > limit {
-                self.distribute(q, Distribution::Blocks, Instant::now());
+            && q.stats.nested_spawns.wrapping_sub(q.burst.before) == (depth + sent) as u64;
+        let fresh = same_producer && q.burst.last_export != turn;
+        if same_producer
+            && let Some(prev) = &q.burst.previous
+            && prev.service == Service::Cheap
+            && prev.width >= limit
+            && prev.at.elapsed() <= HISTORY
+        {
+            if depth < prev.cheap_reserve(limit) + BLOCK {
                 return;
             }
-            // Ordinary groups benefit from overlapping a block transfer
-            // with the producer. For unknown, cheap or costly work, wait
-            // until we can keep the group local or spread it more evenly.
-            if !q.burst.previous.as_ref().is_some_and(|prev| {
+            self.offer(q);
+        } else if fresh && depth > limit {
+            self.distribute(q, Distribution::Blocks, Instant::now());
+        } else if !fresh
+            || q.burst.previous.as_ref().is_some_and(|prev| {
                 prev.service == Service::Ordinary
                     && prev.width >= 2 * BLOCK
                     && prev.at.elapsed() <= HISTORY
-            }) {
-                return;
-            }
-        }
-        self.offer(q);
-        // An early block transfer cancels the old invitation. Sample the
-        // source again to track cost changes, without reoffering its tasks.
-        if q.burst.producer == turn
-            && q.wide.poll == turn
-            && q.wide.sent != 0
-            && q.depth() + q.wide.sent <= limit
+            })
         {
+            self.offer(q);
+        }
+        // Keep measuring after a split, without reoffering that prefix.
+        if same_producer && q.wide.poll == turn && q.wide.sent != 0 {
             q.burst.check_turn = turn;
         }
     }
@@ -171,7 +180,8 @@ impl Core {
             0
         };
         let width = src.depth() + sent;
-        if !(self.config.overload.max(16)..=self.group_limit()).contains(&width)
+        if width < self.config.overload.max(16)
+            || (sent == 0 && width >= self.group_limit() + BLOCK)
             || src.stats.nested_spawns.wrapping_sub(src.burst.before) != width as u64
             || src.burst.producer != turn
             || src.depth() < 4

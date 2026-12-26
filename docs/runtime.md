@@ -120,6 +120,15 @@ that exceeds the waiting limit can distribute whole blocks while still
 inside the poll. The previous wide queue peak helps size these blocks.
 Each such transfer keeps at least 64 tasks with the producer.
 
+A cheap group at or above the waiting limit can instead trigger a
+gradual release on the next poll. For each task the previous group had
+beyond that limit, reduce the threshold for an early offer by one,
+starting at the limit plus 64 and stopping at 128. Check at the same
+queue watermarks as other wide groups. This avoids activating all helpers
+just because a cheap group gained one task. The observation expires
+after 16 ms. After a split the owner can sample the remaining work to
+refresh its estimate, with no invitation to take the same group again.
+
 The invitation identifies one source and one producer turn. Each helper
 gets two entries on its ordinary queue before it can poll either. When
 the queue drains, it checks incoming work first. If still empty, it drops

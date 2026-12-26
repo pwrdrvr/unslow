@@ -266,3 +266,44 @@ fn newer_arrivals_cannot_extend_an_ordinary_block_transfer() {
     }
     core.close();
 }
+
+#[test]
+fn an_extra_cheap_item_does_not_force_a_full_split() {
+    for limit in [128, 256, 512] {
+        for excess in [0, 1, 32, 64, limit - BLOCK, limit, 4096] {
+            let previous = Previous {
+                width: limit + excess,
+                at: Instant::now(),
+                service: Service::Cheap,
+            };
+            let reserve = previous.cheap_reserve(limit);
+            assert_eq!(limit - reserve, excess.min(limit - BLOCK));
+            assert!(reserve >= BLOCK);
+        }
+    }
+}
+
+#[test]
+fn a_wide_producer_can_update_the_next_estimate_without_a_second_offer() {
+    let core = pool(4);
+    submit(&core, 257);
+    {
+        let mut src = lock(&core.lanes[0].queue);
+        assert_eq!(src.stats.batches, 3);
+        assert_eq!(src.burst.check_turn, src.stats.polls);
+        core.after_poll(&mut src, 0);
+        assert!(src.burst.shared);
+        assert_eq!(src.burst.remaining, 0);
+        let sample = src.burst.sample.take().unwrap();
+        assert_eq!(sample.width, 257);
+        let now = sample.start + COSTLY;
+        src.stats.polls += 2;
+        core.finish_sample(&mut src, 0, sample, now);
+        assert_eq!(src.stats.batches, 3);
+        assert_eq!(
+            src.burst.previous.as_ref().unwrap().service,
+            Service::Costly
+        );
+    }
+    core.close();
+}
