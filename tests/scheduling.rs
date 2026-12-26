@@ -323,7 +323,13 @@ fn a_single_overloaded_poll_shares_before_sampling_and_keeps_a_local_share() {
     // A whole burst fits between samples. No later enqueue or coordinator
     // tick should be necessary. The first task on each owner waits so none
     // of the already selected owners can be advertised a second time.
-    for (width, threshold, shares) in [(32, 32, 4), (49, 32, 4), (128, 32, 4)] {
+    for (width, threshold, shares) in [
+        (32, 32, 4),
+        (49, 32, 4),
+        (128, 32, 4),
+        (129, 32, 4),
+        (256, 32, 4),
+    ] {
         let owners = 4;
         let rt = builder()
             .worker_threads(owners)

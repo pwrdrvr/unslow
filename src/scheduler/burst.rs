@@ -13,8 +13,10 @@ use std::time::{Duration, Instant};
 mod tests;
 
 const PAIR: usize = 2;
+const BLOCK: usize = 64;
 const MAX_HELPERS: usize = 7;
-const MIN_SERVICE: Duration = Duration::from_micros(16);
+const CHEAP: Duration = Duration::from_micros(2);
+const COSTLY: Duration = Duration::from_micros(16);
 const HISTORY: Duration = Duration::from_millis(16);
 
 #[derive(Clone, Copy)]
@@ -28,6 +30,19 @@ struct Sample {
     width: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Service {
+    Cheap,
+    Ordinary,
+    Costly,
+}
+
+struct Previous {
+    at: Instant,
+    width: usize,
+    service: Service,
+}
+
 #[derive(Default)]
 pub(super) struct Burst {
     producer: u64,
@@ -37,7 +52,7 @@ pub(super) struct Burst {
     pub invitation: Option<Invitation>,
     last_export: u64,
     sample: Option<Sample>,
-    costly: Option<(usize, Instant)>,
+    previous: Option<Previous>,
     generation: u64,
     remaining: usize,
     shared: bool,
@@ -71,71 +86,108 @@ impl Burst {
             && self
                 .sample
                 .as_ref()
-                .is_some_and(|s| now.saturating_duration_since(s.start) >= MIN_SERVICE)
+                .is_some_and(|s| now.saturating_duration_since(s.start) >= COSTLY)
     }
 }
 
+#[derive(Clone, Copy)]
+enum Distribution {
+    Pairs(usize),
+    Blocks,
+}
+
 impl Core {
-    // Called after a nested enqueue. Larger producers can run through many
-    // watermarks without returning from poll. Preserve the wide-burst path
-    // on the very next sibling after a full 128-item sample.
+    // The owner can wait for the poll boundary until there is a full
+    // block for each participant. Beyond this, it can send multiple
+    // blocks even before the next coordinator sample.
+    fn group_limit(&self) -> usize {
+        self.config.owners.min(MAX_HELPERS + 1) * BLOCK
+    }
+
     pub(super) fn admission(&self, q: &mut Queue, depth: usize) {
+        let turn = q.stats.polls;
         if depth == 1 {
-            q.burst.producer = q.stats.polls;
+            q.burst.producer = turn;
             q.burst.before = q.stats.nested_spawns.wrapping_sub(1);
             return;
         }
-        let min = self.config.overload.max(16);
-        if depth == min
-            && min <= 128
-            && q.burst.producer == q.stats.polls
+        if depth == self.config.overload.max(16)
+            && depth <= self.group_limit()
+            && q.burst.producer == turn
             && q.stats.nested_spawns.wrapping_sub(q.burst.before) == depth as u64
         {
-            q.burst.check_turn = q.stats.polls;
+            q.burst.check_turn = turn;
         }
-        if depth >= 128
-            && (depth.is_multiple_of(32) || depth == 129)
-            && !(depth == 128 && q.burst.check_turn == q.stats.polls)
+        if depth >= 2 * BLOCK && (depth.is_multiple_of(32) || depth == self.group_limit() + 1) {
+            self.at_watermark(q, depth, turn);
+        }
+    }
+
+    #[cold]
+    fn at_watermark(&self, q: &mut Queue, depth: usize, turn: u64) {
+        let limit = self.group_limit();
+        let fresh = q.burst.check_turn == turn
+            && q.burst.producer == turn
+            && q.burst.last_export != turn
+            && q.stats.nested_spawns.wrapping_sub(q.burst.before) == depth as u64;
+        if fresh {
+            if depth > limit {
+                self.distribute(q, Distribution::Blocks, Instant::now());
+                return;
+            }
+            // Ordinary groups benefit from overlapping a block transfer
+            // with the producer. For unknown, cheap or costly work, wait
+            // until we can keep the group local or spread it more evenly.
+            if !q.burst.previous.as_ref().is_some_and(|prev| {
+                prev.service == Service::Ordinary
+                    && prev.width >= 2 * BLOCK
+                    && prev.at.elapsed() <= HISTORY
+            }) {
+                return;
+            }
+        }
+        self.offer(q);
+        // An early block transfer cancels the old invitation. Sample the
+        // source again to track cost changes, without reoffering its tasks.
+        if q.burst.producer == turn
+            && q.wide.poll == turn
+            && q.wide.sent != 0
+            && q.depth() + q.wide.sent <= limit
         {
-            self.offer(q);
+            q.burst.check_turn = turn;
         }
     }
 
     #[cold]
     pub(super) fn after_poll(&self, src: &mut Queue, owner: usize) {
         if let Some(sample) = src.burst.sample.take() {
-            let now = Instant::now();
-            let costly = now.saturating_duration_since(sample.start) >= MIN_SERVICE;
-            src.burst.costly = costly.then_some((sample.width, now));
-            if !src.burst.shared {
-                if costly {
-                    self.share(src, owner, now);
-                } else if sample.width == 128 && src.burst.remaining >= 64 {
-                    self.offer_chunk(src, 64);
-                }
-            }
+            self.finish_sample(src, owner, sample, Instant::now());
             return;
         }
-
-        let width = src.depth();
         let turn = src.stats.polls;
-        if !(self.config.overload.max(16)..=128).contains(&width)
+        let sent = if src.wide.poll == turn {
+            src.wide.sent
+        } else {
+            0
+        };
+        let width = src.depth() + sent;
+        if !(self.config.overload.max(16)..=self.group_limit()).contains(&width)
             || src.stats.nested_spawns.wrapping_sub(src.burst.before) != width as u64
             || src.burst.producer != turn
-            || src.burst.last_export == turn
-            || self.watch.available.load(Relaxed) == usize::MAX
+            || src.depth() < 4
+            || (src.burst.last_export == turn && sent == 0)
+            || (sent == 0 && self.watch.available.load(Relaxed) == usize::MAX)
         {
             return;
         }
         src.burst.generation = turn;
-        src.burst.remaining = src.fifo.len();
-        src.burst.shared = false;
-        // One recent sample of the same width can release helpers at the
-        // producer boundary. Renew even a successful prediction after two
-        // driver turns. The threshold must be met independently each time.
-        if let Some((previous, at)) = src.burst.costly.take()
-            && width == previous
-            && at.elapsed() <= HISTORY
+        src.burst.remaining = if sent == 0 { src.fifo.len() } else { 0 };
+        src.burst.shared = sent != 0;
+        if let Some(previous) = src.burst.previous.take()
+            && sent == 0
+            && previous.width == width
+            && previous.service == Service::Costly
+            && previous.at.elapsed() <= HISTORY
         {
             self.share(src, owner, Instant::now());
         }
@@ -146,14 +198,74 @@ impl Core {
         src.burst.check_turn = turn.wrapping_add(2);
     }
 
+    fn finish_sample(&self, src: &mut Queue, owner: usize, sample: Sample, now: Instant) {
+        let elapsed = now.saturating_duration_since(sample.start);
+        let service = if elapsed >= COSTLY {
+            Service::Costly
+        } else if src.stats.polls.wrapping_sub(src.burst.generation) < 4 {
+            // A hot-slot task and the FIFO head may both be cheap, even
+            // with alternating costs. Allow one more pair of turns.
+            src.burst.sample = Some(sample);
+            src.burst.check_turn = src.stats.polls.wrapping_add(2);
+            return;
+        } else if elapsed < CHEAP {
+            Service::Cheap
+        } else {
+            Service::Ordinary
+        };
+        src.burst.previous = Some(Previous {
+            at: now,
+            width: sample.width,
+            service,
+        });
+        if !src.burst.shared {
+            if service == Service::Costly {
+                self.share(src, owner, now);
+            } else if service == Service::Ordinary
+                && sample.width >= 2 * BLOCK
+                && src.burst.remaining >= BLOCK
+            {
+                // The first transfer invalidates the offer. Budget all
+                // further blocks against the original prefix now, before
+                // newer arrivals could extend the apparent queue depth.
+                let blocks = (src.burst.remaining / BLOCK).min(MAX_HELPERS);
+                for _ in 0..blocks {
+                    if !self.offer_chunk(src, BLOCK) || src.depth() < 2 * BLOCK {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     #[cold]
     pub(super) fn share(&self, src: &mut Queue, owner: usize, now: Instant) {
-        // A previous group may still have a receiver lease on this lane.
-        // Only a fresh root taken directly from an otherwise empty inbox
-        // can share its *new* siblings during that lease. A wake, transfer
-        // or later poll never receives this exception.
+        self.distribute(src, Distribution::Pairs(owner), now);
+    }
+
+    #[cold]
+    fn distribute(&self, src: &mut Queue, kind: Distribution, now: Instant) {
+        let (turn, slots, chunk) = match kind {
+            Distribution::Blocks => {
+                // Keep the existing wide-producer estimate for subsequent
+                // waves. Always leave one full block on this owner.
+                let limit = self.group_limit() - BLOCK;
+                let size = src
+                    .wide
+                    .observe(src.stats.polls, src.depth(), self.config.owners)
+                    .min(limit);
+                (src.stats.polls, (src.depth() - BLOCK) / size, size)
+            }
+            Distribution::Pairs(_) => (
+                src.burst.generation,
+                (src.burst.remaining / 3).saturating_sub(1),
+                PAIR,
+            ),
+        };
+        // Only a fresh external root can share its new children during a
+        // receiver lease. Never return a task from an earlier transfer.
         if src.received
-            && src.burst.external_turn != Some(src.burst.generation)
+            && src.burst.external_turn != Some(turn)
             && src.leased(now, self.config.cooldown)
         {
             return;
@@ -166,11 +278,9 @@ impl Core {
         targets[..n].copy_from_slice(&idle.owners[idle.owners.len() - n..]);
         drop(idle);
 
-        // Leave at least one pair with the owner. More than one pair per
-        // helper amortizes waking a parked worker when a burst is small.
-        let mut slots = (src.burst.remaining / 3).saturating_sub(1);
+        let mut remaining = slots;
         for id in targets[..n].iter().rev() {
-            if slots == 0 {
+            if remaining == 0 {
                 break;
             }
             let target = &self.lanes[*id];
@@ -180,12 +290,18 @@ impl Core {
             if dst.closed || dst.active || target.pending.load(Acquire) {
                 continue;
             }
-            // A parked former sender can accept newly spawned siblings.
-            // None of the work it exported is eligible to come back.
-            src.burst.shared = true;
-            src.dispatch_pair(&mut dst, owner, now);
-            target.start(&mut dst);
-            slots -= 1;
+            match kind {
+                Distribution::Pairs(owner) => {
+                    src.burst.shared = true;
+                    src.dispatch_pair(&mut dst, owner, now);
+                    target.start(&mut dst);
+                }
+                Distribution::Blocks => {
+                    Balancer::send(src, target, &mut dst, Reason::Overload, chunk, now);
+                    src.wide.sent += chunk;
+                }
+            }
+            remaining -= 1;
         }
     }
 

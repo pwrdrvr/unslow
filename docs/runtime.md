@@ -70,8 +70,8 @@ Only the stalled-poll path can use a non-idle recipient.
 | --- | --- | --- |
 | Queue pressure | At least 32 ready | Send half the queue, up to 256 oldest FIFO entries, to an idle owner. |
 | Ready age | At least 500 µs and two ready | Apply the same split. Age uses two observed epoch changes separated by the configured delay. |
-| One poll fills an empty queue | 32–128 new siblings by default, plus a service sample | Invite up to seven idle owners to share just that group. |
-| Sustained burst inside a poll | At least 128 ready and at least the configured pressure threshold | At multiples of 32, try one advertised idle owner. Defer the first fresh 128 to the poll boundary or the 129th admission. Send 64–256 FIFO entries and keep at least 64. The last wide burst sizes the batch. |
+| One poll fills an empty queue | At least 32 new siblings by default, plus a service sample | Keep cheap work local, send ordinary blocks or invite up to seven idle owners to share a costly group. |
+| Sustained burst inside a poll | At least 128 ready and at least the configured pressure threshold | At multiples of 32, try an advertised idle owner. A fresh producer can defer this choice up to one block per participant, then offer several blocks at once. |
 | Unchanged poll with ready work behind it | At least 500 µs since observation | Prefer an idle reserve of the same owner. Otherwise try an idle owner, an unused reserve on another stalled queue, or a progressing owner. Include the hot slot and allow even a singleton to escape. |
 
 The coordinator samples at 250 µs while active. It tries queue locks without
@@ -95,15 +95,30 @@ pool for synchronous operations or a bounded CPU pool for sustained computation.
 One parent can spawn a whole group and return between coordinator samples.
 For a previously empty queue filled in one poll, the owner records the
 FIFO length at the poll boundary. It leaves the hot slot local. This path
-requires at least `max(16, overload_threshold)` new siblings, at most 128,
-and an advertised idle peer. A threshold above 128 disables it.
+requires at least `max(16, overload_threshold)` new siblings and an idle
+peer. The owner can wait for up to 64 tasks per participant, including
+itself and at most seven helpers. This gives limits of 128, 256 and 512
+tasks at two, four and eight owners. A higher configured threshold skips
+the sample. The coordinator can still split earlier under ordinary pressure.
 
-The owner measures two driver turns. If they take at least 16 µs, it can
-invite idle helpers. A coordinator observation can also qualify a slow
-first turn. The time includes OS preemption. The next qualifying group
-of the same width can reuse that observation once within 16 ms and renews
-the sample. A cheap group of 128 can still send one ordinary 64-task batch.
-Only selected groups need these clock reads.
+The owner times two driver turns. If these take less than 16 µs, it
+extends the same sample for two more turns. This matters when the hot
+task and FIFO head both happen to be cheap. The time includes OS
+preemption. Only qualifying groups need these clock reads.
+
+| Time for the sample | Response |
+| --- | --- |
+| Under 2 µs | Let this owner keep the group. The ordinary coordinator rules still apply. |
+| 2 to under 16 µs | For at least 128 siblings, offer full blocks of 64 from the original FIFO prefix. |
+| At least 16 µs | Invite idle helpers to take pairs. A coordinator observation can also qualify a slow first turn. |
+
+The next qualifying group of the same width can reuse an expensive
+sample once within 16 ms. An ordinary sample of at least 128 siblings
+allows earlier 64–256 task transfers during the next wide poll. The
+source remeasures service without offering those tasks again. A producer
+that exceeds the waiting limit can distribute whole blocks while still
+inside the poll. The previous wide queue peak helps size these blocks.
+Each such transfer keeps at least 64 tasks with the producer.
 
 The invitation identifies one source and one producer turn. Each helper
 gets two entries on its ordinary queue before it can poll either. When

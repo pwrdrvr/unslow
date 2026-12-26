@@ -35,18 +35,88 @@ fn submit(core: &Core, n: usize) {
 }
 
 #[test]
-fn only_the_first_128_siblings_wait_for_a_poll_boundary() {
+fn one_block_per_participant_bounds_the_wait_for_a_producer() {
+    for owners in [2, 4, 8, 10] {
+        let core = pool(owners);
+        let helpers = (owners - 1).min(MAX_HELPERS);
+        let bound = (helpers + 1) * BLOCK;
+        submit(&core, bound);
+        assert_eq!(core.metrics().batches, 0);
+        submit(&core, 1);
+        assert_eq!(core.metrics().batches, helpers as u64);
+        assert_eq!(lock(&core.lanes[0].queue).depth(), BLOCK + 1);
+        let sizes: Vec<_> = core.lanes[1..]
+            .iter()
+            .map(|lane| lock(&lane.queue).depth())
+            .collect();
+        assert_eq!(sizes.iter().filter(|&&n| n == BLOCK).count(), helpers);
+        assert_eq!(sizes.iter().sum::<usize>(), helpers * BLOCK);
+        core.close();
+    }
+}
+
+#[test]
+fn the_second_sample_distinguishes_a_cheap_start_from_a_cheap_group() {
+    // Drive the same clock explicitly to exercise both service boundaries.
+    for (us, expected, batches) in [
+        (1, Service::Cheap, 0),
+        (2, Service::Ordinary, 1),
+        (15, Service::Ordinary, 1),
+        (16, Service::Costly, 3),
+    ] {
+        let core = pool(4);
+        submit(&core, 129);
+        let mut polled = Vec::new();
+        {
+            let mut src = lock(&core.lanes[0].queue);
+            core.after_poll(&mut src, 0);
+            let start = src.burst.sample.as_ref().unwrap().start;
+            for elapsed in [Duration::from_nanos(500), Duration::from_micros(us)] {
+                for _ in 0..2 {
+                    polled.push(src.pop().unwrap());
+                    src.stats.polls += 1;
+                }
+                assert_eq!(src.stats.polls, src.burst.check_turn);
+                assert_eq!(src.stats.batches, 0);
+                let sample = src.burst.sample.take().unwrap();
+                core.finish_sample(&mut src, 0, sample, start + elapsed);
+            }
+            assert_eq!(src.stats.batches, batches);
+            assert_eq!(src.burst.previous.as_ref().unwrap().service, expected);
+            assert!(src.burst.sample.is_none());
+        }
+        for item in polled {
+            item.task.close();
+        }
+        core.close();
+        assert_eq!(core.metrics().live, 0);
+    }
+}
+
+#[test]
+fn a_busy_producer_keeps_the_block_estimate_from_a_previous_wide_group() {
     let core = pool(4);
-    submit(&core, 128);
-    assert_eq!(core.metrics().batches, 0);
-    submit(&core, 1);
-    assert_eq!(core.metrics().batches, 1);
-    submit(&core, 63);
-    assert_eq!(core.metrics().batches, 2);
-    submit(&core, 64);
+    lock(&core.lanes[0].queue).wide.peak = 512;
+    submit(&core, 512);
     assert_eq!(core.metrics().batches, 3);
     for lane in &core.lanes {
-        assert_eq!(lock(&lane.queue).depth(), 64);
+        assert_eq!(lock(&lane.queue).depth(), 128);
+    }
+    core.close();
+}
+
+#[test]
+fn mixed_arrivals_cannot_join_a_fresh_offer() {
+    let core = pool(4);
+    submit(&core, 40);
+    let lane = &core.lanes[0];
+    assert!(lane.inject(async {}, &core.stopping).is_ok());
+    {
+        let mut src = lock(&lane.queue);
+        lane.receive(&mut src, false);
+        core.after_poll(&mut src, 0);
+        assert!(src.burst.sample.is_none());
+        assert!(!src.burst.shared);
     }
     core.close();
 }
@@ -168,4 +238,31 @@ fn only_a_lone_new_external_root_can_share_during_a_receiver_lease() {
         core.close();
         assert_eq!(core.metrics().live, 0);
     }
+}
+
+#[test]
+fn newer_arrivals_cannot_extend_an_ordinary_block_transfer() {
+    let core = pool(4);
+    submit(&core, 128);
+    {
+        let mut src = lock(&core.lanes[0].queue);
+        core.after_poll(&mut src, 0);
+    }
+    // The producer has returned. Appending 128 more tasks cannot turn
+    // its original 127 FIFO entries into three transferable blocks.
+    let lane = &core.lanes[0];
+    for _ in 0..128 {
+        assert!(lane.inject(async {}, &core.stopping).is_ok());
+    }
+    {
+        let mut src = lock(&lane.queue);
+        lane.receive(&mut src, false);
+        src.stats.polls += 4;
+        let sample = src.burst.sample.take().unwrap();
+        let now = sample.start + CHEAP;
+        core.finish_sample(&mut src, 0, sample, now);
+        assert_eq!(src.stats.batches, 1);
+        assert_eq!(src.depth(), 192);
+    }
+    core.close();
 }
