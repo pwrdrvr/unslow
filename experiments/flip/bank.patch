@@ -1,0 +1,316 @@
+diff --git a/src/scheduler.rs b/src/scheduler.rs
+index 9676d27..cd35f58 100644
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -21,0 +22 @@ pub(crate) struct Core {
++#[repr(align(64))]
+@@ -27 +28 @@ pub(crate) struct Lane {
+-    queue: Mutex<Queue>,
++    queue: Exchange,
+@@ -80 +81 @@ struct Ready {
+-    since: Instant,
++    since: Option<Instant>,
+@@ -88 +89 @@ struct Queue {
+-    fifo: VecDeque<Ready>,
++    fifo: [VecDeque<Ready>; 2],
+@@ -101 +102,163 @@ struct Queue {
+-impl Queue {
++use exchange::{Exchange, Lease};
++
++mod exchange {
++    use super::*;
++    use std::cell::UnsafeCell;
++    use std::ops::{Deref, DerefMut};
++
++    // The low bit names the current writer buffer. The other buffer, if
++    // nonempty, is an older generation. Neither is private across a poll:
++    // publishing even a single nested spawn cannot wait for the poll to end.
++    // A claim gets the *current* handle in the same RMW that excludes other
++    // access. No saved index or reference can be reused after publication.
++    const HELD: usize = 1 << (usize::BITS - 1);
++    const WAITERS: usize = HELD >> 1;
++
++    pub(super) struct Exchange {
++        handle: AtomicUsize,
++        queue: UnsafeCell<Queue>,
++        gate: Mutex<()>,
++        available: Condvar,
++    }
++
++    // SAFETY: Queue is Send + Sync. Only the unique Lease, created by an
++    // acquire RMW observing HELD clear, can access the cell. Its release
++    // swap publishes all writes, including the next writer generation. Even a
++    // wrapping generation is safe: nobody compares a stale generation for access.
++    unsafe impl Sync for Exchange {}
++
++    pub(super) struct Lease<'a> {
++        exchange: &'a Exchange,
++        generation: usize,
++    }
++
++    impl Deref for Lease<'_> {
++        type Target = Queue;
++        fn deref(&self) -> &Queue {
++            // SAFETY: the lease holds HELD throughout this borrow.
++            unsafe { &*self.exchange.queue.get() }
++        }
++    }
++    impl DerefMut for Lease<'_> {
++        fn deref_mut(&mut self) -> &mut Queue {
++            // SAFETY: unique lease and exclusive borrow of that lease.
++            unsafe { &mut *self.exchange.queue.get() }
++        }
++    }
++
++    impl Exchange {
++        pub(super) fn new(queue: Queue) -> Self {
++            Self {
++                handle: AtomicUsize::new(0),
++                queue: UnsafeCell::new(queue),
++                gate: Mutex::new(()),
++                available: Condvar::new(),
++            }
++        }
++
++        #[inline]
++        pub(super) fn try_claim(&self) -> Option<Lease<'_>> {
++            let generation = self.handle.load(Relaxed);
++            if generation & HELD != 0 {
++                return None;
++            }
++            // A changed generation means a new claim is needed. If it wrapped,
++            // we still claim exactly the currently published bank.
++            self.handle
++                .compare_exchange(generation, HELD, Acquire, Relaxed)
++                .ok()
++                .map(|generation| Lease {
++                    exchange: self,
++                    generation,
++                })
++        }
++
++        #[inline]
++        pub(super) fn claim(&self) -> Lease<'_> {
++            self.try_claim().unwrap_or_else(|| self.wait())
++        }
++
++        #[cold]
++        fn wait(&self) -> Lease<'_> {
++            // Short contention on this exact queue only. Idle workers always
++            // park without spinning or consulting any other lane.
++            for _ in 0..12 {
++                std::hint::spin_loop();
++                if let Some(lease) = self.try_claim() {
++                    return lease;
++                }
++            }
++            let mut gate = lock(&self.gate);
++            loop {
++                // Either take the handle or mark the current holder for a
++                // wake under gate. A racing publication cannot miss both.
++                let old = self.handle.fetch_or(HELD | WAITERS, Acquire);
++                if old & HELD == 0 {
++                    return Lease {
++                        exchange: self,
++                        generation: old,
++                    };
++                }
++                gate = self.available.wait(gate).unwrap_or_else(|e| e.into_inner());
++            }
++        }
++
++        #[cold]
++        fn notify_waiters(&self) {
++            let _gate = lock(&self.gate);
++            self.available.notify_all();
++        }
++
++        pub(super) fn signal(&self, signal: &Condvar) {
++            let _gate = lock(&self.gate);
++            signal.notify_one();
++        }
++    }
++
++    impl Drop for Lease<'_> {
++        #[inline]
++        fn drop(&mut self) {
++            let ex = self.exchange;
++            if ex.handle.swap(self.generation, Release) & WAITERS != 0 {
++                ex.notify_waiters();
++            }
++        }
++    }
++
++    impl<'a> Lease<'a> {
++        #[cold]
++        pub(super) fn park(self, signal: &Condvar) -> Self {
++            let ex = self.exchange;
++            let gate = lock(&ex.gate);
++            // Publish under gate before the atomic wait. Notifiers take gate
++            // after claiming the queue. Do not reacquire it in Drop.
++            let generation = self.generation;
++            std::mem::forget(self);
++            if ex.handle.swap(generation, Release) & WAITERS != 0 {
++                ex.available.notify_all();
++            }
++            drop(signal.wait(gate).unwrap_or_else(|e| e.into_inner()));
++            ex.claim()
++        }
++
++        pub(super) fn writer(&self) -> usize {
++            self.generation & 1
++        }
++
++        pub(super) fn flip(&mut self) {
++            // Never recycle a bank while a previous split has survivors.
++            if self.fifo[self.writer() ^ 1].is_empty() {
++                self.generation = (self.generation + 1) & (WAITERS - 1);
++            }
++        }
++    }
++}
++
++impl Lease<'_> {
++    fn pop_fifo(&mut self) -> Option<Ready> {
++        let writer = self.writer();
++        self.fifo[writer ^ 1]
++            .pop_front()
++            .or_else(|| self.fifo[writer].pop_front())
++    }
++
+@@ -103 +266 @@ impl Queue {
+-        self.fifo.len() + usize::from(self.hot.is_some())
++        self.fifo[0].len() + self.fifo[1].len() + usize::from(self.hot.is_some())
+@@ -106,0 +270 @@ impl Queue {
++        let writer = self.writer();
+@@ -109 +273 @@ impl Queue {
+-                self.fifo.push_back(old);
++                self.fifo[writer].push_back(old);
+@@ -112 +276 @@ impl Queue {
+-            self.fifo.push_back(ready);
++            self.fifo[writer].push_back(ready);
+@@ -120 +284,3 @@ impl Queue {
+-        if (self.streak < 3 || self.fifo.is_empty()) && self.hot.is_some() {
++        if (self.streak < 3 || self.fifo[0].is_empty() && self.fifo[1].is_empty())
++            && self.hot.is_some()
++        {
+@@ -125 +291 @@ impl Queue {
+-            self.fifo.pop_front()
++            self.pop_fifo()
+@@ -131,2 +297,2 @@ impl Queue {
+-            .front()
+-            .into_iter()
++            .iter()
++            .filter_map(VecDeque::front)
+@@ -134 +300 @@ impl Queue {
+-            .map(|item| item.since)
++            .filter_map(|item| item.since)
+@@ -185 +351 @@ impl Lane {
+-            self.signals[q.driver].notify_one();
++            self.queue.signal(&self.signals[q.driver]);
+@@ -191 +357 @@ impl Lane {
+-        let mut q = lock(&self.queue);
++        let mut q = self.queue.claim();
+@@ -199 +365 @@ impl Lane {
+-                since: Instant::now(),
++                since: (self.stride > 1).then(Instant::now),
+@@ -217 +383 @@ impl Lane {
+-        let mut q = lock(&self.queue);
++        let mut q = self.queue.claim();
+@@ -224,2 +390,6 @@ impl Lane {
+-        let slot = worker / self.stride;
+-        let mut q = lock(&self.queue);
++        let slot = if worker == self.id {
++            0
++        } else {
++            worker / self.stride
++        };
++        let mut q = self.queue.claim();
+@@ -250,3 +420 @@ impl Lane {
+-            q = self.signals[slot]
+-                .wait(q)
+-                .unwrap_or_else(|e| e.into_inner());
++            q = q.park(&self.signals[slot]);
+@@ -272 +440 @@ impl Core {
+-                        queue: Mutex::new(Queue {
++                        queue: Exchange::new(Queue {
+@@ -297 +465,4 @@ impl Core {
+-        let id = worker.unwrap_or_else(|| self.next.fetch_add(1, Relaxed)) % self.lanes.len();
++        let id = match worker {
++            Some(id) if id < self.lanes.len() => id,
++            _ => worker.unwrap_or_else(|| self.next.fetch_add(1, Relaxed)) % self.lanes.len(),
++        };
+@@ -299 +470 @@ impl Core {
+-        let mut q = lock(&lane.queue);
++        let mut q = lane.queue.claim();
+@@ -309 +480 @@ impl Core {
+-                since: Instant::now(),
++                since: (lane.stride > 1).then(Instant::now),
+@@ -337 +508 @@ impl Core {
+-            let q = lock(&lane.queue);
++            let q = lane.queue.claim();
+@@ -368 +539 @@ impl Core {
+-            let mut q = lock(&lane.queue);
++            let mut q = lane.queue.claim();
+@@ -374 +545 @@ impl Core {
+-                signal.notify_one();
++                lane.queue.signal(signal);
+@@ -415,0 +587 @@ struct Balancer {
++    batch: VecDeque<Ready>,
+@@ -429,0 +602 @@ impl Balancer {
++            batch: VecDeque::new(),
+@@ -439 +612 @@ impl Balancer {
+-            let Ok(mut q) = lane.queue.try_lock() else {
++            let Some(mut q) = lane.queue.try_claim() else {
+@@ -453,0 +627 @@ impl Balancer {
++                    q.flip();
+@@ -457 +631 @@ impl Balancer {
+-                    lane.signals[slot].notify_one();
++                    lane.queue.signal(&lane.signals[slot]);
+@@ -493 +667 @@ impl Balancer {
+-                Self::transfer(core, request, destination, now);
++                Self::transfer(core, request, destination, now, &mut self.batch);
+@@ -498 +672,7 @@ impl Balancer {
+-    fn transfer(core: &Core, request: &Request, destination: usize, now: Instant) {
++    fn transfer(
++        core: &Core,
++        request: &Request,
++        destination: usize,
++        now: Instant,
++        batch: &mut VecDeque<Ready>,
++    ) {
+@@ -501 +681 @@ impl Balancer {
+-        let Ok(mut src) = core.lanes[request.source].queue.try_lock() else {
++        let Some(mut src) = core.lanes[request.source].queue.try_claim() else {
+@@ -504 +684 @@ impl Balancer {
+-        let Ok(mut dst) = target.queue.try_lock() else {
++        let Some(mut dst) = target.queue.try_claim() else {
+@@ -524,5 +704,12 @@ impl Balancer {
+-        // Bound time spent holding both locks, even on extreme fanout.
+-        for _ in 0..count.min(256) {
+-            let mut item = src.fifo.pop_front().or_else(|| src.hot.take()).unwrap();
+-            item.moved = Some(reason);
+-            dst.push(item, false);
++        // Swap out a whole old bank in O(1) when possible. If the split
++        // falls inside it, only detach the bounded prefix. The survivors
++        // stay on the source and are served before later FIFO writes.
++        debug_assert!(batch.is_empty());
++        let count = count.min(256);
++        src.flip();
++        let old = src.writer() ^ 1;
++        if src.fifo[old].len() <= count {
++            std::mem::swap(&mut src.fifo[old], batch);
++        }
++        while batch.len() < count {
++            batch.push_back(src.pop_fifo().or_else(|| src.hot.take()).unwrap());
+@@ -531 +717,0 @@ impl Balancer {
+-        dst.last_move = Some(now);
+@@ -532,0 +719,8 @@ impl Balancer {
++        // Publish the new generation before processing the detached bank.
++        // The destination stays claimed, so close cannot miss this batch.
++        drop(src);
++        dst.last_move = Some(now);
++        for mut item in batch.drain(..) {
++            item.moved = Some(reason);
++            dst.push(item, false);
++        }

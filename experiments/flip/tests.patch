@@ -1,0 +1,101 @@
+diff --git a/tests/scheduling.rs b/tests/scheduling.rs
+index ee8adc0..619c614 100644
+--- a/tests/scheduling.rs
++++ b/tests/scheduling.rs
+@@ -177,0 +178,96 @@ fn idle_workers_and_coordinator_stay_parked() {
++
++#[test]
++fn superseded_poll_can_spawn_after_two_takeovers() {
++    let rt = builder().cpu_budget(1).threads_per_cpu(3).build().unwrap();
++    let (release, hold) = mpsc::channel();
++    let (release_child, hold_child) = mpsc::channel();
++    let (entered, child_entered) = mpsc::channel();
++    let (result, got) = mpsc::channel();
++    let parent = rt.spawn(async move {
++        let first = worker_id().unwrap();
++        let child = spawn(async move {
++            entered.send(worker_id().unwrap()).unwrap();
++            hold_child.recv_timeout(LIMIT * 2).unwrap();
++        });
++        let second = child_entered.recv_timeout(LIMIT).unwrap();
++        // The first worker is still in its original poll. It must publish
++        // this task to the current generation before blocking again.
++        let sibling = spawn(async move {
++            result.send((first, second, worker_id().unwrap())).unwrap();
++        });
++        hold.recv_timeout(LIMIT * 2).unwrap();
++        child.await.unwrap();
++        sibling.await.unwrap();
++    });
++    let ids = got.recv_timeout(LIMIT);
++    release.send(()).unwrap();
++    release_child.send(()).unwrap();
++    let (first, second, third) = ids.unwrap();
++    assert_ne!(first, second);
++    assert_ne!(first, third);
++    assert_ne!(second, third);
++    block_on(parent).unwrap();
++    let m = rt.metrics();
++    assert_eq!(m.handoffs, 2);
++    assert_eq!((m.live, m.queued), (0, 0));
++}
++
++#[test]
++fn blocked_driver_publishes_again_with_a_partial_batch_outstanding() {
++    // No reserves. Keep the destination busy after its first transfer
++    // so both the old FIFO and the next writer contain work at once.
++    let rt = builder()
++        .worker_threads(2)
++        .overload_threshold(usize::MAX)
++        .queue_delay(LIMIT)
++        .build()
++        .unwrap();
++    let (release, hold) = mpsc::channel();
++    let (entered, got_first) = mpsc::channel();
++    let (resume, wait) = mpsc::channel();
++    let (done, completed) = mpsc::channel();
++    const N: usize = 900;
++    let parent = rt.spawn(async move {
++        let original = worker_id().unwrap();
++        let first = done.clone();
++        let first_child = spawn(async move {
++            entered.send(()).unwrap();
++            wait.recv_timeout(LIMIT).unwrap();
++            first.send((0, worker_id().unwrap())).unwrap();
++        });
++        let mut joins = Vec::new();
++        for i in 1..N {
++            if i == 600 {
++                got_first.recv_timeout(LIMIT).unwrap();
++            }
++            let done = done.clone();
++            joins.push(spawn(async move {
++                done.send((i, worker_id().unwrap())).unwrap();
++            }));
++        }
++        resume.send(()).unwrap();
++        hold.recv_timeout(LIMIT * 2).unwrap();
++        first_child.await.unwrap();
++        for join in joins {
++            join.await.unwrap();
++        }
++        original
++    });
++    let mut seen = vec![false; N];
++    let mut workers = Vec::new();
++    let deadline = Instant::now() + LIMIT;
++    for _ in 0..N {
++        let (i, worker) = completed
++            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
++            .unwrap();
++        assert!(!std::mem::replace(&mut seen[i], true));
++        workers.push(worker);
++    }
++    release.send(()).unwrap();
++    let original = block_on(parent).unwrap();
++    assert!(!workers.contains(&original));
++    let m = rt.metrics();
++    assert!(m.batches >= 4);
++    assert_eq!(m.stall_moves, N as u64);
++    assert_eq!((m.live, m.queued), (0, 0));
++}

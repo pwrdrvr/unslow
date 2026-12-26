@@ -1,0 +1,16 @@
+diff --git a/src/scheduler.rs b/src/scheduler.rs
+index 9676d27..fcd2a41 100644
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -80 +80 @@ struct Ready {
+-    since: Instant,
++    since: Option<Instant>,
+@@ -134 +134 @@ impl Queue {
+-            .map(|item| item.since)
++            .filter_map(|item| item.since)
+@@ -199 +199 @@ impl Lane {
+-                since: Instant::now(),
++                since: (self.stride > 1).then(Instant::now),
+@@ -309 +309 @@ impl Core {
+-                since: Instant::now(),
++                since: (lane.stride > 1).then(Instant::now),
