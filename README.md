@@ -74,3 +74,39 @@ after the stall threshold, or the coordinator can send waiting work to another
 progressing owner. There is no guaranteed progress when every worker is blocked.
 The CPU budget is a scheduling target. A CPU-heavy poll can look blocked, and the
 superseded poll may overlap with its replacement until it returns.
+
+## Progress and accounting checks
+
+```sh
+cargo run --release --locked --example rescue -- 100
+cargo run --release --locked --example calibrate
+```
+
+The rescue probe measures spawn to first child poll while its parent waits
+synchronously. A 20 ms fuse prevents hanging. The latency distribution includes
+timeouts. The `before_fuse` column counts children that signalled the parent
+before it timed out. A single physical worker is the negative control.
+The calibration compares 200,000 OS yields, 200,000 async yields, and an idle
+pool. Kernel entries, context switches and system CPU measure different things.
+
+## Tokio and Rayon regression lab
+
+The [separate regression workspace](regression/README.md) exercises async,
+CPU-only and mixed workloads. The [workload inventory](regression/SOURCES.md)
+maps the prior regressions, including transient bursts, alternating costs,
+bounded depth-first work, early exit, dependency chains and low-rate latency,
+to runnable cases. The lab pins crates.io Tokio 1.55.0 and Rayon 1.12.0.
+These controls add no dependencies to the core library.
+
+Verified on Linux x86-64 with Rust 1.97.1 at `2d106fe`. All 10 Python checks
+and the Rust tests including the doctest passed. The rebuilt four-worker smoke
+test completed 131 groups and validated all 475 process results. This smoke
+test checks execution and output consistency. Use repeated blocks for timings.
+
+```sh
+cd regression
+python3 -B -m unittest
+cargo test --locked
+python3 -B run.py runs/smoke.jsonl --build --smoke --workers 4
+python3 -B report.py --compact runs/smoke.jsonl
+```
