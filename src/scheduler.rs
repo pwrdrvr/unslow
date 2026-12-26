@@ -25,8 +25,18 @@ pub(crate) struct Lane {
     core: Weak<Core>,
     watch: Arc<Watch>,
     queue: Mutex<Queue>,
+    inbox: Mutex<Inbox>,
+    pending: AtomicBool,
     completed: AtomicU64,
     signals: Vec<Condvar>,
+}
+
+// External submitters only append. The owner swaps in an empty buffer,
+// releases the inbox lock, and drains the old one on its own. A producer
+// never holds the inbox lock while acquiring the queue lock.
+struct Inbox {
+    jobs: Vec<Job>,
+    sleeping: bool,
 }
 
 // Slab entries retain even a detached future which returned Pending without
@@ -83,6 +93,7 @@ struct Ready {
 #[derive(Default)]
 struct Queue {
     live: Registry,
+    batch: Vec<Job>,
     fifo: VecDeque<Ready>,
     hot: Option<Ready>,
     streak: u8,
@@ -185,6 +196,70 @@ impl Watch {
 }
 
 impl Lane {
+    fn inject<F>(
+        self: &Arc<Self>,
+        future: F,
+        stopping: &AtomicBool,
+    ) -> Result<JoinHandle<F::Output>, F>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        let mut inbox = lock(&self.inbox);
+        if stopping.load(Acquire) {
+            return Err(future);
+        }
+        let (task, join) = task::create(self, future);
+        if inbox.jobs.is_empty() {
+            self.pending.store(true, Release);
+        }
+        inbox.jobs.push(task);
+        let wake = std::mem::take(&mut inbox.sleeping);
+        drop(inbox);
+        if wake {
+            let mut q = lock(&self.queue);
+            if !q.closed && self.pending.load(Acquire) {
+                self.start(&mut q);
+            }
+        }
+        Ok(join)
+    }
+
+    fn receive(&self, q: &mut Queue, parking: bool) {
+        let mut inbox = lock(&self.inbox);
+        if inbox.jobs.is_empty() {
+            if parking {
+                // Arm the sleep while holding the same lock as the producer.
+                // Its subsequent start() takes the queue lock before signaling.
+                inbox.sleeping = true;
+            }
+            return;
+        }
+        let mut batch = std::mem::take(&mut q.batch);
+        std::mem::swap(&mut inbox.jobs, &mut batch);
+        self.pending.store(false, Release);
+        drop(inbox);
+        let placed = (self.id + self.stride * q.driver) as u32;
+        q.stats.spawns += batch.len() as u64;
+        for task in batch.drain(..) {
+            q.push(
+                Ready {
+                    task,
+                    epoch: 0,
+                    placed,
+                    moved: None,
+                },
+                false,
+            );
+        }
+        q.batch = batch;
+        // A starting worker can take a batch before the producer gets the
+        // queue lock for its notification. It must also arm observation.
+        if !q.closed {
+            self.start(q);
+        }
+    }
+
     fn start(&self, q: &mut Queue) {
         if !q.active {
             q.active = true;
@@ -254,6 +329,11 @@ impl Lane {
                 return None;
             }
             if q.driver == slot {
+                if q.depth() == 0 {
+                    self.receive(&mut q, true);
+                } else if (q.streak >= 3 || q.stats.polls & 15 == 0) && self.pending.load(Acquire) {
+                    self.receive(&mut q, false);
+                }
                 if let Some(ready) = q.pop() {
                     q.polling[slot] = true;
                     q.stats.polls += 1;
@@ -295,6 +375,11 @@ impl Core {
                         core: core.clone(),
                         watch: watch.clone(),
                         completed: AtomicU64::new(0),
+                        inbox: Mutex::new(Inbox {
+                            jobs: Vec::new(),
+                            sleeping: true,
+                        }),
+                        pending: AtomicBool::new(false),
                         queue: Mutex::new(Queue {
                             polling: vec![false; width],
                             ..Default::default()
@@ -322,6 +407,9 @@ impl Core {
     {
         let id = worker.unwrap_or_else(|| self.next.fetch_add(1, Relaxed)) % self.lanes.len();
         let lane = &self.lanes[id];
+        if worker.is_none() {
+            return lane.inject(future, &self.stopping);
+        }
         let mut q = lock(&lane.queue);
         if q.closed || self.stopping.load(Acquire) {
             return Err(future);
@@ -335,10 +423,10 @@ impl Core {
                 placed: placed as u32,
                 moved: None,
             },
-            worker.is_some(),
+            true,
         );
         q.stats.spawns += 1;
-        q.stats.nested_spawns += u64::from(worker.is_some());
+        q.stats.nested_spawns += 1;
         lane.start(&mut q);
         Ok(join)
     }
@@ -360,10 +448,12 @@ impl Core {
         };
         for lane in &self.lanes {
             let q = lock(&lane.queue);
-            m.queued += q.depth();
-            m.live += q.stats.spawns.saturating_sub(lane.completed.load(Relaxed)) as usize;
+            let incoming = lock(&lane.inbox).jobs.len();
+            let accepted = q.stats.spawns + incoming as u64;
+            m.queued += q.depth() + incoming;
+            m.live += accepted.saturating_sub(lane.completed.load(Relaxed)) as usize;
             m.in_poll += q.polling.iter().filter(|&&x| x).count();
-            m.spawns += q.stats.spawns;
+            m.spawns += accepted;
             m.nested_spawns += q.stats.nested_spawns;
             m.polls += q.stats.polls;
             m.max_queue = m.max_queue.max(q.stats.max_queue);
@@ -393,6 +483,7 @@ impl Core {
         for lane in &self.lanes {
             let mut q = lock(&lane.queue);
             q.closed = true;
+            lane.receive(&mut q, false);
             let live = std::mem::take(&mut q.live);
             let fifo = std::mem::take(&mut q.fifo);
             let hot = q.hot.take();
@@ -474,6 +565,9 @@ impl Balancer {
             let Ok(mut q) = lane.queue.try_lock() else {
                 continue;
             };
+            if q.active && lane.pending.load(Acquire) {
+                lane.receive(&mut q, false);
+            }
             let stalled = self.observed[lane.id].stalled(&q, now, config.stall);
             q.sample(now, config.delay);
             if q.closed || q.leased(now, config.cooldown) {
