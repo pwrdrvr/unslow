@@ -1,0 +1,71 @@
+"""Offline checks for the comparison plan and for any retained results."""
+from collections import defaultdict
+from contextlib import redirect_stdout
+import csv
+from io import StringIO
+from itertools import permutations
+import json
+from pathlib import Path
+import unittest
+
+import confirm
+import lease
+import report
+import run
+
+
+class PairedStudy(unittest.TestCase):
+    def test_plan_is_balanced_in_both_strata(self):
+        orders = defaultdict(lambda: defaultdict(list))
+        for item in run.plan():
+            key = item["profile"], item["budget"], item["pool"]
+            orders[key][item["trial"]].append(item["arm"])
+            self.assertEqual(item["engine"], "tokio" if item["arm"] == "tokio" else item["pool"])
+        self.assertEqual(set(orders), set(run.settings()))
+        self.assertEqual(len(orders), 74)
+        for trials in orders.values():
+            self.assertEqual({tuple(v) for v in trials.values()}, set(permutations(run.ARMS)))
+
+    def test_reject_wrong_arm_order_and_work_count(self):
+        path = run.ROOT / "evidence/measurements/m2/all.csv"
+        with path.open() as f:
+            row = next(r for r in csv.DictReader(f) if r["engine"] == "unslow1")
+        item = next(run.plan())
+        row.update({k: str(v) for k, v in item.items()})
+        run.validate(row, item)
+        for key, value in (("arm", "after"), ("engine", "tokio"), ("position", "3"),
+                           ("jobs", "1"), ("checksum", "1"), ("workers", "2")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                run.validate({**row, key: value}, item)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            list(run.summarize([row]))
+
+    def test_retained_experiments(self):
+        files = list(Path(__file__).parent.glob("*-wave.json"))
+        self.assertTrue(files)
+        for info in files:
+            with self.subTest(host=info.stem):
+                self.assertEqual(json.loads(info.read_text())["revisions"], run.VERSIONS)
+                with info.with_suffix(".csv").open(newline="") as f:
+                    rows = list(run.summarize(csv.DictReader(f)))
+                self.assertEqual(len(rows), 222)
+                saved = info.with_name(info.stem.removesuffix("-wave") + ".md")
+                with redirect_stdout(StringIO()) as buf:
+                    report.report(info.with_suffix(".csv"))
+                self.assertEqual(buf.getvalue(), saved.read_text())
+
+    def test_confirmation_and_lease_schedules(self):
+        for name, module in (("lease", lease), ("confirm", confirm)):
+            path = Path(__file__).with_name(name + ".csv")
+            with self.subTest(name=name), redirect_stdout(StringIO()):
+                module.summary(path)
+
+    def test_diagnostic_rejects_out_of_order_events(self):
+        with self.assertRaisesRegex(ValueError, "events out of order"):
+            lease.diagnostic(["0,0,0,1,2,1,20,10,30"], None)
+        with self.assertRaisesRegex(ValueError, "wrong wave or slot"):
+            lease.diagnostic(["0,0,1,1,2,1,10,20,30"], None)
+
+
+if __name__ == "__main__":
+    unittest.main()

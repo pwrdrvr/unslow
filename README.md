@@ -10,8 +10,10 @@ See the [scheduling policy](docs/runtime.md), [task and wake protocol](docs/task
 [CPU scaling study](regression/studies/scaling/README.md) and
 [machine-code and kernel checks](evidence/kernel/README.md). Four and eight
 CPU chain and fanout cases at `3a56fa5` were faster and used less CPU on all
-three Linux hosts. One-CPU performance varied. Socket echo and uneven batches had visible
-tail-latency regressions. Use the included workloads to check your mix.
+three Linux hosts. One-CPU performance varied. Socket echo and uneven
+batches had visible tail-latency regressions. The [sibling burst study](experiments/bursts/README.md)
+measures later changes and explains a cooldown that delayed an unrelated
+request. Use the included workloads to check your mix.
 
 ## Try it
 

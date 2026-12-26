@@ -18,6 +18,8 @@ reproduction. See the [runtime design](../docs/runtime.md) for current policy.
   with no affinity restriction.
 - [Raw results](measurements/) include the six repetitions, control programs,
   disassembly counts, CPU topology, build hashes and release test summaries.
+- The [sibling burst study](../experiments/bursts/README.md) compares newer
+  revisions and isolates a first-batch delay with a controlled cooldown sweep.
 - [Initial x86 audit](analysis/linux-x86.md) and [flip-queue experiment](../experiments/flip/README.md)
   cover earlier revisions. [Kernel accounting](kernel/README.md) explains why
   counting context switches alone can give the wrong answer.

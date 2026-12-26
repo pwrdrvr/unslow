@@ -56,15 +56,15 @@ def require(value, message):
         raise ValueError(message)
 
 
-def validate_row(row, profile, cpu, engine, jobs):
-    case, fixed, clients, width, rounds = PROFILES[profile]
+def validate_row(row, profile, cpu, engine, jobs, *, profiles=PROFILES, checksums=CHECKSUMS):
+    case, fixed, clients, width, rounds = profiles[profile]
     workers = cpu * (4 if engine == "unslow4" else 1)
     expected = dict(engine=engine, case=case, budget=cpu, workers=workers,
                     owners=cpu, jobs=jobs, clients=clients, width=width, rounds=rounds)
     for key, value in expected.items():
         require(row[key] == str(value), f"wrong {key} for {profile} {engine} at {cpu}")
     if jobs == fixed:
-        require(int(row["checksum"]) == CHECKSUMS[profile], f"wrong {profile} checksum")
+        require(int(row["checksum"]) == checksums[profile], f"wrong {profile} checksum")
     wall = int(row["wall_ns"])
     user, system = int(row["user_us"]), int(row["sys_us"])
     require(wall > 0 and min(user, system) >= 0, "invalid process window")
