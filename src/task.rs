@@ -302,7 +302,7 @@ struct Task<F: Future> {
     state: AtomicU8,
     owner: AtomicUsize,
     home: Arc<Lane>,
-    key: usize,
+    key: AtomicUsize,
     completion: Completion<F::Output>,
     future: UnsafeCell<Option<F>>,
 }
@@ -313,11 +313,7 @@ struct Task<F: Future> {
 // Completion transfers its two disjoint cells independently via phase.
 unsafe impl<F: Future + Send> Sync for Task<F> where F::Output: Send {}
 
-pub(crate) fn create<F>(
-    home: &Arc<Lane>,
-    key: usize,
-    future: F,
-) -> (Arc<dyn Runnable>, JoinHandle<F::Output>)
+pub(crate) fn create<F>(home: &Arc<Lane>, future: F) -> (Arc<dyn Runnable>, JoinHandle<F::Output>)
 where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
@@ -326,7 +322,7 @@ where
         state: AtomicU8::new(NOTIFIED),
         owner: AtomicUsize::new(home.id),
         home: home.clone(),
-        key,
+        key: AtomicUsize::new(usize::MAX),
         completion: Completion {
             phase: AtomicU8::new(OPEN),
             result: UnsafeCell::new(None),
@@ -379,12 +375,22 @@ where
             let old = std::mem::replace(&mut result, Err(JoinError(Some(payload))));
             isolate(|| drop(old));
         }
-        self.home.retire(self.key);
+        self.home.retire(self.key.load(Relaxed));
         self.state.store(DONE, Release);
         self.completion.complete(result);
     }
 
     fn suspend(self: Arc<Self>) {
+        // Until the first suspension, the queue entry or RUNNING claimant
+        // already retains this task. Register before publishing idle so a
+        // detached future with no stored waker survives until shutdown.
+        if self.key.load(Relaxed) == usize::MAX && self.state.load(Acquire) == RUNNING {
+            let Some(key) = self.home.retain(self.clone()) else {
+                self.finish(Err(JoinError(None)));
+                return;
+            };
+            self.key.store(key, Relaxed);
+        }
         // A wake concurrent with Pending must either queue the task itself
         // or leave exactly one enqueue for this worker. If close() observed
         // RUNNING it delegated destruction to us, so never just clear CANCEL.

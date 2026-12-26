@@ -25,6 +25,7 @@ pub(crate) struct Lane {
     core: Weak<Core>,
     watch: Arc<Watch>,
     queue: Mutex<Queue>,
+    completed: AtomicU64,
     signals: Vec<Condvar>,
 }
 
@@ -39,7 +40,6 @@ enum Entry {
 struct Registry {
     slots: Vec<Entry>,
     free: Option<usize>,
-    len: usize,
 }
 
 impl Registry {
@@ -57,14 +57,12 @@ impl Registry {
         } else {
             self.slots.push(Entry::Live(task));
         }
-        self.len += 1;
     }
 
     fn remove(&mut self, index: usize) {
         debug_assert!(matches!(self.slots[index], Entry::Live(_)));
         self.slots[index] = Entry::Free(self.free.unwrap_or(usize::MAX));
         self.free = Some(index);
-        self.len -= 1;
     }
 }
 
@@ -199,6 +197,8 @@ impl Lane {
     fn push(&self, task: Job, hot: bool) {
         let mut q = lock(&self.queue);
         if q.closed {
+            drop(q);
+            task.close();
             return;
         }
         let placed = self.id + self.stride * q.driver;
@@ -219,10 +219,26 @@ impl Lane {
             self.push(task, continuation);
         } else if let Some(core) = self.core.upgrade() {
             core.lanes[owner].push(task, continuation);
+        } else {
+            task.close();
         }
     }
 
+    pub fn retain(&self, task: Job) -> Option<usize> {
+        let mut q = lock(&self.queue);
+        if q.closed {
+            return None;
+        }
+        let index = q.live.next();
+        q.live.insert(task);
+        Some(index)
+    }
+
     pub fn retire(&self, key: usize) {
+        self.completed.fetch_add(1, Relaxed);
+        if key == usize::MAX {
+            return;
+        }
         let mut q = lock(&self.queue);
         if !q.closed {
             q.live.remove(key);
@@ -278,6 +294,7 @@ impl Core {
                         stride: config.owners,
                         core: core.clone(),
                         watch: watch.clone(),
+                        completed: AtomicU64::new(0),
                         queue: Mutex::new(Queue {
                             polling: vec![false; width],
                             ..Default::default()
@@ -309,8 +326,7 @@ impl Core {
         if q.closed || self.stopping.load(Acquire) {
             return Err(future);
         }
-        let (task, join) = task::create(lane, q.live.next(), future);
-        q.live.insert(task.clone());
+        let (task, join) = task::create(lane, future);
         let placed = id + lane.stride * q.driver;
         q.push(
             Ready {
@@ -345,7 +361,7 @@ impl Core {
         for lane in &self.lanes {
             let q = lock(&lane.queue);
             m.queued += q.depth();
-            m.live += q.live.len;
+            m.live += q.stats.spawns.saturating_sub(lane.completed.load(Relaxed)) as usize;
             m.in_poll += q.polling.iter().filter(|&&x| x).count();
             m.spawns += q.stats.spawns;
             m.nested_spawns += q.stats.nested_spawns;
@@ -386,7 +402,11 @@ impl Core {
             detached.push((live, fifo, hot));
         }
         for (live, fifo, hot) in detached {
-            drop((fifo, hot));
+            // A queued task may never have suspended and entered the slab.
+            // close() claims the poll right at most once across both lists.
+            for item in fifo.into_iter().chain(hot) {
+                item.task.close();
+            }
             for entry in live.slots {
                 if let Entry::Live(task) = entry {
                     task.close();
