@@ -1,13 +1,11 @@
 use crate::lock;
 use crate::runtime::{Config, Metrics};
-use crate::task::{self, JoinHandle, Runnable};
+use crate::task::{self, Job, JoinHandle};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
-
-type Job = Arc<dyn Runnable>;
 
 pub(crate) struct Core {
     pub config: Config,
@@ -330,7 +328,7 @@ impl Lane {
         }
     }
 
-    fn push(&self, task: Job, hot: bool) {
+    fn push(&self, task: Job) {
         let mut q = lock(&self.queue);
         if q.closed {
             drop(q);
@@ -345,16 +343,16 @@ impl Lane {
                 placed: placed as u32,
                 moved: None,
             },
-            hot,
+            true,
         );
         self.start(&mut q);
     }
 
-    pub fn enqueue(&self, owner: usize, task: Job, continuation: bool) {
+    pub fn enqueue(&self, owner: usize, task: Job) {
         if owner == self.id {
-            self.push(task, continuation);
+            self.push(task);
         } else if let Some(core) = self.core.upgrade() {
-            core.lanes[owner].push(task, continuation);
+            core.lanes[owner].push(task);
         } else {
             task.close();
         }
@@ -381,10 +379,31 @@ impl Lane {
         }
     }
 
-    fn next(&self, worker: usize, stopping: &AtomicBool) -> Option<Job> {
+    fn next(&self, worker: usize, stopping: &AtomicBool, yielded: Option<Job>) -> Option<Job> {
         let slot = worker / self.stride;
         let mut q = lock(&self.queue);
         q.polling[slot] = false;
+        if let Some(task) = yielded {
+            // Fold a wake during poll into the lock used for the next
+            // dequeue. Even a superseded worker must publish to the current
+            // driver. The worker owns the reference until insertion or close.
+            if q.closed || stopping.load(Acquire) {
+                drop(q);
+                task.close();
+                return None;
+            }
+            let placed = (self.id + self.stride * q.driver) as u32;
+            q.push(
+                Ready {
+                    task,
+                    epoch: 0,
+                    placed,
+                    moved: None,
+                },
+                false,
+            );
+            self.start(&mut q);
+        }
         loop {
             if q.closed || stopping.load(Acquire) {
                 return None;
@@ -539,8 +558,9 @@ impl Core {
 
     pub fn work(&self, worker: usize) {
         let lane = &self.lanes[worker % self.lanes.len()];
-        while let Some(task) = lane.next(worker, &self.stopping) {
-            task.run(lane.id);
+        let mut yielded = None;
+        while let Some(task) = lane.next(worker, &self.stopping, yielded.take()) {
+            yielded = task.run(lane.id);
         }
     }
 

@@ -265,6 +265,14 @@ fn repeated_rescue_preserves_pin_and_updates_the_wake_destination() {
     // other owner once, then each blocker lands on the new poll owner.
     block_on(rt.spawn(async {})).unwrap();
     for _ in 0..5 {
+        // Pinned sends the waker *inside* poll. If that thread is descheduled
+        // before it returns Pending, its new blocker is itself eligible for
+        // rescue. Wait for this poll to leave before arranging the next stall.
+        let start = std::time::Instant::now();
+        while rt.metrics().in_poll != 0 {
+            assert!(start.elapsed() < LIMIT);
+            thread::yield_now();
+        }
         let (entered, blocked) = mpsc::channel();
         let (release, hold) = mpsc::channel();
         let blocker = rt.spawn(async move {

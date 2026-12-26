@@ -196,8 +196,11 @@ pub(crate) fn accepted_or_cancelled<F: Future>(
     })
 }
 
+pub(crate) type Job = Arc<dyn Runnable>;
+
 pub(crate) trait Runnable: Send + Sync {
-    fn run(self: Arc<Self>, lane: usize);
+    /// Return the existing queue reference if this poll owes a wake.
+    fn run(self: Arc<Self>, lane: usize) -> Option<Job>;
     fn abort(self: Arc<Self>);
     fn close(&self);
     fn finished(&self) -> bool;
@@ -371,13 +374,9 @@ where
         // Every wake participates in the release sequence, including duplicates.
         let old = self.state.fetch_or(NOTIFIED | flags, AcqRel);
         if old & (DONE | NOTIFIED | RUNNING) == 0 {
-            self.enqueue(true);
+            let owner = self.owner.load(Relaxed);
+            self.home.enqueue(owner, self.clone());
         }
-    }
-
-    fn enqueue(self: &Arc<Self>, continuation: bool) {
-        let owner = self.owner.load(Relaxed);
-        self.home.enqueue(owner, self.clone(), continuation);
     }
 
     fn finish(&self, mut result: Result<F::Output, JoinError>) {
@@ -395,34 +394,38 @@ where
         self.completion.complete(result);
     }
 
-    fn suspend(self: Arc<Self>) {
+    fn suspend(self: Arc<Self>) -> Option<Job> {
         // Until the first suspension, the queue entry or RUNNING claimant
         // already retains this task. Register before publishing idle so a
         // detached future with no stored waker survives until shutdown.
-        if self.key.load(Relaxed) == usize::MAX && self.state.load(Acquire) == RUNNING {
+        let state = self.state.load(Acquire);
+        if state == RUNNING && self.key.load(Relaxed) == usize::MAX {
             let Some(key) = self.home.retain(self.clone()) else {
                 self.finish(Err(JoinError(None)));
-                return;
+                return None;
             };
             self.key.store(key, Relaxed);
         }
         // A wake concurrent with Pending must either queue the task itself
         // or leave exactly one enqueue for this worker. If close() observed
         // RUNNING it delegated destruction to us, so never just clear CANCEL.
-        match self.state.compare_exchange(RUNNING, 0, AcqRel, Acquire) {
-            Ok(_) => (),
-            Err(s) if s & CANCEL != 0 => self.finish(Err(JoinError(None))),
-            Err(_) => {
-                if self
-                    .state
-                    .compare_exchange(RUNNING | NOTIFIED, NOTIFIED, AcqRel, Acquire)
-                    .is_ok()
-                {
-                    self.enqueue(false);
-                } else {
-                    self.finish(Err(JoinError(None)));
-                }
-            }
+        if state == RUNNING
+            && self
+                .state
+                .compare_exchange(RUNNING, 0, AcqRel, Acquire)
+                .is_ok()
+        {
+            return None;
+        }
+        if self
+            .state
+            .compare_exchange(RUNNING | NOTIFIED, NOTIFIED, AcqRel, Acquire)
+            .is_ok()
+        {
+            Some(self)
+        } else {
+            self.finish(Err(JoinError(None)));
+            None
         }
     }
 }
@@ -474,7 +477,7 @@ where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    fn run(self: Arc<Self>, lane: usize) {
+    fn run(self: Arc<Self>, lane: usize) -> Option<Job> {
         if let Err(s) = self
             .state
             .compare_exchange(NOTIFIED, RUNNING, AcqRel, Acquire)
@@ -482,7 +485,7 @@ where
             if s == NOTIFIED | CANCEL {
                 self.close();
             }
-            return;
+            return None;
         }
         self.owner.store(lane, Relaxed);
         let result = catch_unwind(AssertUnwindSafe(|| {
@@ -498,9 +501,10 @@ where
         }));
         match result {
             Ok(Poll::Ready(value)) => self.finish(Ok(value)),
-            Ok(Poll::Pending) => self.suspend(),
+            Ok(Poll::Pending) => return self.suspend(),
             Err(payload) => self.finish(Err(JoinError(Some(payload)))),
         }
+        None
     }
 
     fn abort(self: Arc<Self>) {

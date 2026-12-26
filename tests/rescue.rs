@@ -93,3 +93,51 @@ fn a_spare_on_another_stalled_owner_can_rescue() {
     block_on(first).unwrap();
     block_on(second).unwrap();
 }
+
+#[test]
+fn external_roots_run_while_the_last_rescuer_keeps_self_waking() {
+    for budget in [1, 2] {
+        // At budget 1 the standby takes over the original lane. At 2 a
+        // single other owner must accept both a rescue and fresh roots.
+        let rt = Builder::new_multi_thread()
+            .worker_threads(2)
+            .cpu_budget(budget)
+            .build()
+            .unwrap();
+        let (started, rescued) = mpsc::channel();
+        let (release, hold) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let parent = rt.spawn(async move {
+            let from = worker_id().unwrap();
+            let child = spawn(async move {
+                started.send((from, worker_id().unwrap())).unwrap();
+                churn(flag).await;
+            });
+            hold.recv_timeout(3 * LIMIT).unwrap();
+            child.await.unwrap();
+        });
+        let result = rescued.recv_timeout(LIMIT);
+        let (sent, ran) = mpsc::channel();
+        let mut roots = Vec::new();
+        for _ in 0..2 {
+            let sent = sent.clone();
+            roots.push(rt.spawn(async move {
+                sent.send(worker_id().unwrap()).unwrap();
+            }));
+        }
+        let a = ran.recv_timeout(LIMIT);
+        let b = ran.recv_timeout(LIMIT);
+        // Always release the spinner and parent before checking outcomes.
+        stop.store(true, Relaxed);
+        release.send(()).unwrap();
+        block_on(parent).unwrap();
+        for root in roots {
+            block_on(root).unwrap();
+        }
+        let (from, to) = result.unwrap();
+        assert_ne!(from, to);
+        assert_eq!(a.unwrap(), to);
+        assert_eq!(b.unwrap(), to);
+    }
+}
