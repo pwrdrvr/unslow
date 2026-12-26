@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import unittest
 
+import boundaries
 import confirm
 import lease
 import report
@@ -65,6 +66,21 @@ class PairedStudy(unittest.TestCase):
             lease.diagnostic(["0,0,0,1,2,1,20,10,30"], None)
         with self.assertRaisesRegex(ValueError, "wrong wave or slot"):
             lease.diagnostic(["0,0,1,1,2,1,10,20,30"], None)
+
+    def test_width_plan_and_delayed_polls(self):
+        study = boundaries.study()
+        self.assertEqual(len(list(run.plan(study))), 3132)
+        path = Path(__file__).with_name("width.csv")
+        with redirect_stdout(StringIO()) as buf:
+            report.report(path, study)
+        self.assertEqual(buf.getvalue(), path.with_suffix(".md").read_text())
+        with path.open(newline="") as f:
+            row = next(r for r in csv.DictReader(f) if r["profile"] == "pause128")
+        item = next(i for i in run.plan(study) if i["profile"] == "pause128")
+        for key in ("p50_ns", "p95_ns", "p99_ns", "p999_ns"):
+            row[key] = "500"
+        with self.assertRaisesRegex(ValueError, "missing delayed poll"):
+            run.validate(row, item, study)
 
 
 if __name__ == "__main__":

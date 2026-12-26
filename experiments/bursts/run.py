@@ -3,6 +3,7 @@
 import argparse
 from collections import defaultdict
 import csv
+from dataclasses import dataclass
 import hashlib
 import itertools
 import json
@@ -41,19 +42,33 @@ ARMS = ("before", "after", "tokio")
 TRIALS = 6
 
 
+@dataclass(frozen=True)
+class Study:
+    versions: dict
+    profiles: dict
+    checksums: dict
+
+    def apps(self):
+        return ("compare", "alternate", "pause") if any(
+            name.startswith("pause") for name in self.profiles) else ("compare", "alternate")
+
+
+ORIGINAL = Study(VERSIONS, PROFILES, CHECKS)
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build(directory):
+def build(directory, study=ORIGINAL):
     """Export only tracked inputs. Each version gets fresh Cargo outputs."""
     directory.mkdir(parents=True)
-    manifest = dict(revisions=VERSIONS, machine=platform.machine(), system=platform.system(),
+    manifest = dict(revisions=study.versions, machine=platform.machine(), system=platform.system(),
                     release=platform.release(), cpus=os.cpu_count(),
                     rustc=subprocess.check_output(["rustc", "-Vv"], text=True).strip(),
                     flags=os.environ.get("RUSTFLAGS", ""), binaries={}, inputs={})
     inputs = ["Cargo.toml", "Cargo.lock", "src", "README.md", "examples"]
-    for arm, version in VERSIONS.items():
+    for arm, version in study.versions.items():
         work = directory / arm
         work.mkdir()
         archive = subprocess.check_output(["git", "archive", version, *inputs], cwd=ROOT)
@@ -72,11 +87,22 @@ def build(directory):
         bench.require(source.count(marker) == 1, "unknown arithmetic kernel")
         alternate = marker + "\n    let rounds = if index % 2 == 0 { 8 } else { rounds };"
         (work / "examples/alternate.rs").write_text(source.replace(marker, alternate))
+        if "pause" in study.apps():
+            workload = (work / "examples/shared/work.rs").read_text()
+            job = "(compute(i, s.rounds), thread_id())"
+            bench.require(workload.count(job) == 1, "unknown fanout kernel")
+            pause = ("if i % s.width == s.width / 2 { "
+                     "std::thread::sleep(std::time::Duration::from_micros(1500)); }\n")
+            (work / "examples/shared/pause.rs").write_text(workload.replace(job, pause + job))
+            bench.require(source.count("shared/work.rs") == 2, "unknown imports")
+            (work / "examples/pause.rs").write_text(source.replace("shared/work.rs",
+                                                                    "shared/pause.rs"))
         env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"))
+        examples = [arg for app in study.apps() for arg in ("--example", app)]
         subprocess.run(["cargo", "build", "--locked", "--release", "--features", "tokio",
-                        "--example", "compare", "--example", "alternate"],
+                        *examples],
                        check=True, cwd=work, env=env)
-        for app in ("compare", "alternate"):
+        for app in study.apps():
             manifest["binaries"][arm + "/" + app] = digest(binary(directory, arm, app))
     return manifest
 
@@ -86,66 +112,84 @@ def binary(directory, arm, app):
     return directory / ("before" if arm == "tokio" else arm) / "target/release/examples" / app
 
 
-def settings():
-    for profile in PROFILES:
-        for budget in ([4, 8] if profile in EXTRA else [1, 4, 8]):
+def settings(study=ORIGINAL):
+    for profile in study.profiles:
+        for budget in ([4, 8] if profile not in bench.PROFILES else [1, 4, 8]):
             for local in ("unslow1", "unslow4"):
                 yield profile, budget, local
 
 
-def plan():
+def plan(study=ORIGINAL):
     for trial in range(TRIALS):
         order = [ARMS[bench.ENGINES.index(e)] for e in bench.engine_order(trial)]
-        for profile, budget, local in settings():
+        for profile, budget, local in settings(study):
             for pos, arm in enumerate(order, 1):
                 yield dict(profile=profile, budget=budget, pool=local, trial=trial+1, position=pos,
                            arm=arm, engine="tokio" if arm == "tokio" else local)
 
 
-def validate(row, item):
+def validate(row, item, study=ORIGINAL):
     for key, expected in item.items():
         bench.require(row[key] == str(expected), f"wrong {key} at {item}")
     name = item["profile"]
-    bench.validate_row(row, name, item["budget"], item["engine"], PROFILES[name][1],
-                       profiles=PROFILES, checksums=CHECKS)
+    bench.validate_row(row, name, item["budget"], item["engine"], study.profiles[name][1],
+                       profiles=study.profiles, checksums=study.checksums)
+    if name.startswith("pause"):
+        bench.require(int(row["p999_ns"]) >= 1_500_000, "missing delayed poll")
 
 
-def collect(output):
+def collect(output, study=ORIGINAL, trial=None):
     output.parent.mkdir(exist_ok=True, parents=True)
     directory = ROOT / "target" / "bursts" / output.stem
     info = output.with_suffix(".json")
-    if output.exists() or info.exists() or directory.exists():
-        raise FileExistsError("use a fresh output name and target/bursts/<stem>")
-    manifest = build(directory)
-    info.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    with output.open("x", newline="") as f:
+    append = trial is not None and trial > 1
+    if append:
+        manifest = json.loads(info.read_text())
+        bench.require(manifest["revisions"] == study.versions, "changed revisions")
+        for path, sha in manifest["binaries"].items():
+            bench.require(digest(binary(directory, *path.split("/"))) == sha, "changed binary")
+        earlier = (item for item in plan(study) if item["trial"] < trial)
+        with output.open(newline="") as f:
+            for item, row in itertools.zip_longest(earlier, csv.DictReader(f)):
+                bench.require(item is not None and row is not None, "wrong trial boundary")
+                validate(row, item, study)
+    else:
+        if output.exists() or info.exists() or directory.exists():
+            raise FileExistsError("use a fresh output name and target/bursts/<stem>")
+        manifest = build(directory, study)
+        info.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    with output.open("a" if append else "x", newline="") as f:
         writer = None
-        for item in plan():
+        for item in plan(study):
+            if trial is not None and trial != item["trial"]:
+                continue
             name = item["profile"]
-            case, jobs, clients, width, rounds = PROFILES[name]
-            app = "alternate" if name == "alternate32" else "compare"
+            case, jobs, clients, width, rounds = study.profiles[name]
+            app = next((prefix for prefix in ("alternate", "pause")
+                        if name.startswith(prefix)), "compare")
             cmd = [binary(directory, item["arm"], app), item["engine"], case,
                    item["budget"], jobs, clients, width, rounds]
             start = bench.host_ticks()
             out = subprocess.check_output(list(map(str, cmd)), text=True, timeout=30)
             delta = bench.host_delta(start, bench.host_ticks())
             data, = csv.DictReader(out.splitlines())
-            validate({**{k: str(v) for k, v in item.items()}, **data}, item)
+            validate({**{k: str(v) for k, v in item.items()}, **data}, item, study)
             row = {**item, **data, **delta}
             if writer is None:
                 writer = csv.DictWriter(f, fieldnames=row, lineterminator="\n")
-                writer.writeheader()
+                if not append:
+                    writer.writeheader()
             writer.writerow(row)
             f.flush()
 
 
-def summarize(rows):
+def summarize(rows, study=ORIGINAL):
     groups = defaultdict(list)
-    for item, row in itertools.zip_longest(plan(), rows):
+    for item, row in itertools.zip_longest(plan(study), rows):
         bench.require(item is not None and row is not None, "incomplete or extended schedule")
-        validate(row, item)
+        validate(row, item, study)
         groups[row["profile"], int(row["budget"]), row["pool"], row["arm"]].append(row)
-    for profile, cpu, pool in settings():
+    for profile, cpu, pool in settings(study):
         for arm in ARMS:
             group = groups[profile, cpu, pool, arm]
 

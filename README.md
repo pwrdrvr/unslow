@@ -13,7 +13,9 @@ CPU chain and fanout cases at `3a56fa5` were faster and used less CPU on all
 three Linux hosts. One-CPU performance varied. Socket echo and uneven
 batches had visible tail-latency regressions. The [sibling burst study](experiments/bursts/README.md)
 measures later changes and explains a cooldown that delayed an unrelated
-request. Use the included workloads to check your mix.
+request. The [adjacent-width comparison](experiments/bursts/BOUNDARIES.md)
+checks when it makes sense to share a group with idle workers. Use the
+included workloads to check your mix.
 
 ## Try it
 

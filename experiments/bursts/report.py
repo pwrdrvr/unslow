@@ -10,13 +10,13 @@ import run
 from results import classify
 
 
-def read(path):
+def read(path, study=run.ORIGINAL):
     manifest = json.loads(path.with_suffix(".json").read_text())
-    run.bench.require(manifest["revisions"] == run.VERSIONS, "wrong revisions")
+    run.bench.require(manifest["revisions"] == study.versions, "wrong revisions")
     with path.open(newline="") as f:
         rows = list(csv.DictReader(f))
     med = {(r["profile"], r["budget"], r["pool"], r["arm"]): r
-           for r in run.summarize(rows)}
+           for r in run.summarize(rows, study)}
     raw = defaultdict(dict)
     for r in rows:
         key = r["profile"], int(r["budget"]), r["pool"], r["trial"]
@@ -39,8 +39,8 @@ def paired(raw, key, ref):
     return counts
 
 
-def report(path):
-    manifest, med, raw = read(path)
+def report(path, study=run.ORIGINAL):
+    manifest, med, raw = read(path, study)
     print(f"# {manifest['system']} on {manifest['machine']}\n")
     print(f"[Raw trials]({path.name}) and [input and binary hashes]({path.stem}.json). "
           "The CPU budget is the same in each triple. U1 and U4 identify the "
@@ -58,7 +58,7 @@ def report(path):
         print("| Case | Budget | CPU ns/job | Thousands of jobs/s | p99 µs | p99.9 µs "
               "| Both vs before | Both vs Tokio |")
         print("| --- |" + " ---: |" * 7)
-        for key in run.settings():
+        for key in run.settings(study):
             name, budget, p = key
             if p != pool:
                 continue
@@ -77,10 +77,10 @@ def report(path):
               "batches read **before / after**. Each count covers the measured work.\n")
         print("| Case | Budget | System ns/job | CPU equivalents | Switches | Moves | Batches |")
         print("| --- |" + " ---: |" * 6)
-        for name, budget, p in run.settings():
+        for name, budget, p in run.settings(study):
             if p != pool:
                 continue
-            jobs = run.PROFILES[name][1]
+            jobs = study.profiles[name][1]
             cells = []
             for field, scale, places in (("sys_us", jobs / 1e3, 1), ("cores", 1, 2),
                                          ("switches", 1, 1), ("moves", 1, 1), ("batches", 1, 1)):
