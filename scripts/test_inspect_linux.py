@@ -11,6 +11,8 @@ import inspect_native
 
 # Rust v0 names from evidence/initial/linux-assembly.csv. Instructions are synthetic.
 PUSH = "_RNvMs1_NtCs3ezNVPCntJj_6unslow9schedulerNtB5_4Lane4push"
+DROP_GLUE = ("_RINvNtCs4NRVxsYgnAr_4core3ptr9drop_glueNCNvMs2_"
+             "NtCs3ezNVPCntJj_6unslow9schedulerNtBJ_4Core3new0EBL_")
 RUN = ("_RNvXsa_NtCs2I5E2UWEzzn_6unslow4taskINtB5_4TaskNCNCNCNvNtCshFKB10Rmksa_"
        "7compare5local5chain000ENtB5_8Runnable3runBS_")
 
@@ -23,6 +25,11 @@ def assembly(text):
 
 
 class TestAssembly(unittest.TestCase):
+    def test_nested_method_name_in_closure_drop_glue(self):
+        rows = assembly(f"{DROP_GLUE}:\n  lock incq (%rbx)\n.Lfunc_end0:\n"
+                        f"{PUSH}:\n  retq\n.Lfunc_end1:\n")
+        self.assertEqual([row["method"] for row in rows], ["Lane::push"])
+
     def test_shared_instruction_categories(self):
         ops = ["lock cmpxchgl %ecx,56(%rdi)", "xchgl %eax,(%rbx)", "xchg %ax,%ax",
                "divq %rdi", "idivl %ecx", "callq *%rax", "jmpq *%rbx"]

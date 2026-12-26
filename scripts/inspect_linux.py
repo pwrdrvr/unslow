@@ -25,9 +25,12 @@ def assembly(args):
             if "6unslow" not in symbol:
                 continue
             method = re.search(r"(Core|Queue|Lane|Balancer)\d+([a-z_]+)", symbol)
-            if "9scheduler" in symbol and method:
+            # Match an inherent method or a trait implementation at the
+            # outer level. A closure's drop glue can contain the entire
+            # scheduler method name as a nested path in the mangled name.
+            if symbol.startswith(("_RNvM", "_RINvM")) and "9scheduler" in symbol and method:
                 name = "::".join(method.groups())
-            elif "8Runnable3run" in symbol:
+            elif symbol.startswith(("_RNvX", "_RINvX")) and "8Runnable3run" in symbol:
                 name = "Runnable::run"
             else:
                 continue

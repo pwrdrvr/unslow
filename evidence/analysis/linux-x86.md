@@ -45,8 +45,11 @@ normal drivers.
 ## What the compiler emitted
 
 The [assembly counts](../initial/linux-assembly.csv) agree across both
-targets for all six matched library functions and five `Runnable::run`
-specializations. These are static sites in named bodies, including slow
+targets for five matched library functions and five `Runnable::run`
+specializations. The two historical rows labelled `Core::new` actually
+describe the drop glue for a closure inside that function. I excluded
+them from the comparison and corrected the reader to ignore those wrappers.
+These are static sites in named bodies, including slow
 paths and unwinding. Inlining can remove a name or fold other work into it.
 Equal counts do not establish equal machine code or execution cost.
 

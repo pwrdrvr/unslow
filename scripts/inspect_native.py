@@ -93,7 +93,7 @@ def read(stream):
             pending_lock = True
             continue
         current["instructions"] += 1
-        operands = re.split(r"[#;]", args, 1)[0]
+        operands = re.split(r"[#;]", args, maxsplit=1)[0]
         explicit_lock = op == "lock" or (op in ("xacquire", "xrelease") and re.match(r"lock\b", args))
         if pending_lock or explicit_lock:
             current["lock"] += 1
