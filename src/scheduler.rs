@@ -122,7 +122,10 @@ struct Queue {
     // Only the designated driver may dequeue. A superseded driver can finish
     // its current poll, then it parks without consuming another item.
     driver: usize,
-    polling: Vec<bool>,
+    // The driver changes this flag on every turn. Keep it on this owner's
+    // cache lines, away from other small allocations shared across lanes.
+    driver_polling: bool,
+    superseded: Vec<bool>,
     active: bool,
     closed: bool,
     epoch: u64,
@@ -134,6 +137,22 @@ struct Queue {
 }
 
 impl Queue {
+    fn reserve(&self) -> Option<usize> {
+        self.superseded
+            .iter()
+            .enumerate()
+            .position(|(i, &busy)| i != self.driver && !busy)
+    }
+
+    fn handoff(&mut self, slot: usize) {
+        debug_assert!(self.driver_polling);
+        debug_assert!(slot != self.driver && !self.superseded[slot]);
+        self.superseded[self.driver] = true;
+        self.driver = slot;
+        self.driver_polling = false;
+        self.stats.handoffs += 1;
+    }
+
     fn depth(&self) -> usize {
         self.fifo.len() + usize::from(self.hot.is_some())
     }
@@ -382,7 +401,11 @@ impl Lane {
     fn next(&self, worker: usize, stopping: &AtomicBool, yielded: Option<Job>) -> Option<Job> {
         let slot = worker / self.stride;
         let mut q = lock(&self.queue);
-        q.polling[slot] = false;
+        if q.driver == slot {
+            q.driver_polling = false;
+        } else {
+            q.superseded[slot] = false;
+        }
         if let Some(task) = yielded {
             // Fold a wake during poll into the lock used for the next
             // dequeue. Even a superseded worker must publish to the current
@@ -415,7 +438,7 @@ impl Lane {
                     self.receive(&mut q, false);
                 }
                 if let Some(ready) = q.pop() {
-                    q.polling[slot] = true;
+                    q.driver_polling = true;
                     q.stats.polls += 1;
                     if ready.placed as usize != worker {
                         match ready.moved.unwrap_or(Reason::Stall) {
@@ -461,7 +484,7 @@ impl Core {
                         }),
                         pending: AtomicBool::new(false),
                         queue: Mutex::new(Queue {
-                            polling: vec![false; width],
+                            superseded: vec![false; width],
                             ..Default::default()
                         }),
                         signals: (0..width).map(|_| Condvar::new()).collect(),
@@ -578,7 +601,8 @@ impl Core {
             let accepted = q.stats.spawns + incoming as u64;
             m.queued += q.depth() + incoming;
             m.live += accepted.saturating_sub(lane.completed.load(Relaxed)) as usize;
-            m.in_poll += q.polling.iter().filter(|&&x| x).count();
+            m.in_poll +=
+                usize::from(q.driver_polling) + q.superseded.iter().filter(|&&x| x).count();
             m.spawns += accepted;
             m.nested_spawns += q.stats.nested_spawns;
             m.polls += q.stats.polls;
@@ -643,7 +667,7 @@ struct Observation {
 
 impl Observation {
     fn stalled(&mut self, q: &Queue, now: Instant, threshold: Duration) -> bool {
-        if !q.polling[q.driver] || self.turn != q.stats.polls {
+        if !q.driver_polling || self.turn != q.stats.polls {
             self.turn = q.stats.polls;
             self.since = now;
             return false;
@@ -704,7 +728,7 @@ impl Balancer {
                 continue;
             }
             if stalled {
-                if let Some(slot) = q.polling.iter().position(|&busy| !busy) {
+                if let Some(slot) = q.reserve() {
                     if q.depth() == 0 {
                         // Uneven pools may have the only available reserve on
                         // a different stalled lane. Leave it parked until needed.
@@ -713,10 +737,9 @@ impl Balancer {
                     }
                     // One O(1) change leases the entire lane to a parked
                     // reserve. The old poll cannot be interrupted or migrated.
-                    q.driver = slot;
+                    q.handoff(slot);
                     q.last_move = Some(now);
                     q.received = true;
-                    q.stats.handoffs += 1;
                     lane.signals[slot].notify_one();
                 } else if q.depth() > 0 {
                     self.requests.push(Request {
@@ -789,7 +812,7 @@ impl Balancer {
             return;
         }
         let (reason, count) = if request.reason == Reason::Stall {
-            if src.stats.polls != request.turn || !src.polling[src.driver] {
+            if src.stats.polls != request.turn || !src.driver_polling {
                 return;
             }
             (Reason::Stall, src.depth())
@@ -804,13 +827,12 @@ impl Balancer {
         };
         if let Some(turn) = reserve_turn
             && turn == dst.stats.polls
-            && dst.polling[dst.driver]
+            && dst.driver_polling
         {
-            let Some(slot) = dst.polling.iter().position(|&busy| !busy) else {
+            let Some(slot) = dst.reserve() else {
                 return;
             };
-            dst.driver = slot;
-            dst.stats.handoffs += 1;
+            dst.handoff(slot);
             target.signals[slot].notify_one();
         }
         Self::send(&mut src, target, &mut dst, reason, count, now);
