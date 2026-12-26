@@ -43,6 +43,14 @@ sockets and timers. Code compiled against stock `::tokio::spawn`, including in
 third-party dependencies, still schedules on Tokio. Entering a driver context
 does not change that. Use an explicit builder instead of `#[tokio::main]`.
 
+`tokio::task::JoinSet` under this alias uses Unslow tasks and a completion
+queue. Dropping it aborts unfinished tasks. `abort_all` leaves the results
+available to `join_next`, while `detach_all` lets the tasks finish independently.
+With `enable_all()`, `tokio::task::spawn_blocking` delegates to the driver's
+blocking pool and returns a stock Tokio join handle. An alias-based spawn
+inside the closure submits back to Unslow. A started blocking closure cannot
+be interrupted by aborting its handle.
+
 ## Matched benchmark
 
 On macOS or Linux with Python 3, run from the repository root.

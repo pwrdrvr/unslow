@@ -501,7 +501,9 @@ fn replacing_a_waiter_can_complete_the_task_reentrantly() {
     }
 
     impl Wake for CancelOnDrop {
-        fn wake(self: Arc<Self>) {}
+        fn wake(self: Arc<Self>) {
+            self.0.abort();
+        }
     }
     impl Drop for CancelOnDrop {
         fn drop(&mut self) {

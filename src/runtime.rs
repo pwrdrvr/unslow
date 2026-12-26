@@ -228,6 +228,16 @@ impl Runtime {
         &self.handle
     }
 
+    /// Submit a blocking closure to the optional driver's blocking pool.
+    #[cfg(feature = "tokio")]
+    pub fn spawn_blocking<F, R>(&self, f: F) -> tokio::task::JoinHandle<R>
+    where
+        F: FnOnce() -> R + Send + 'static,
+        R: Send + 'static,
+    {
+        self.handle.spawn_blocking(f)
+    }
+
     /// Spawn a future. See `Handle::spawn`.
     pub fn spawn<F>(&self, future: F) -> JoinHandle<F::Output>
     where
@@ -281,6 +291,22 @@ pub struct Handle {
 }
 
 impl Handle {
+    /// Submit to the Tokio blocking pool configured by `enable_all`. The
+    /// closure may use `unslow::spawn` to send work back to this executor.
+    /// Panics if this runtime was built without a driver.
+    #[cfg(feature = "tokio")]
+    pub fn spawn_blocking<F, R>(&self, f: F) -> tokio::task::JoinHandle<R>
+    where
+        F: FnOnce() -> R + Send + 'static,
+        R: Send + 'static,
+    {
+        let handle = self.clone();
+        self.core
+            .driver
+            .as_ref()
+            .expect("spawn_blocking requires Builder::enable_all()")
+            .spawn_blocking(move || context::enter(&handle, None, f))
+    }
     /// Get the current runtime handle. Panics outside a runtime context.
     pub fn current() -> Self {
         Self::try_current().expect("no current Unslow runtime")

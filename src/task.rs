@@ -1,5 +1,20 @@
 //! Spawning, joining, cancellation, and cooperative yielding.
 
+mod join_set;
+pub use join_set::JoinSet;
+
+/// Run blocking work on the entered Tokio driver's blocking pool. Requires
+/// feature `tokio` and a driver context (e.g. `Builder::enable_all`). The
+/// returned handle is Tokio's. Started closures cannot be forcibly aborted.
+#[cfg(feature = "tokio")]
+pub fn spawn_blocking<F, R>(f: F) -> tokio::task::JoinHandle<R>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    crate::Handle::current().spawn_blocking(f)
+}
+
 use crate::context;
 use crate::scheduler::Lane;
 use std::any::Any;
