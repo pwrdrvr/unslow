@@ -16,8 +16,9 @@ measures later changes and explains a cooldown that delayed an unrelated
 request. The [adjacent-width comparison](experiments/bursts/BOUNDARIES.md)
 checks when it makes sense to share a group with idle workers. The
 [follow-up](experiments/bursts/INCREMENTAL.md) measures the costs of
-activating many helpers for one extra item. Use the included workloads to
-check your mix.
+activating many helpers for one extra item. A [300-triple test](experiments/bursts/FRESH.md)
+checks how often a new request hits a long wait. Use the included
+workloads to check your mix.
 
 ## Try it
 

@@ -2,7 +2,7 @@
 
 [Six-order medians](followup.md) · [3,348 raw processes](followup.csv) ·
 [revisions and input hashes](followup.json) · [host](followup-host.txt) ·
-[previous study](BOUNDARIES.md)
+[previous study](BOUNDARIES.md) · [diagnosis and fix for the first batch](FRESH.md)
 
 The previous scheduler moved most of a group when one more cheap child
 took its width from 512 to 513 on eight owners. We changed the amount of

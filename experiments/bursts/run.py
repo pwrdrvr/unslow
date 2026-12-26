@@ -138,6 +138,22 @@ def validate(row, item, study=ORIGINAL):
         bench.require(int(row["p999_ns"]) >= 1_500_000, "missing delayed poll")
 
 
+def execute(directory, item, study):
+    name = item["profile"]
+    case, jobs, clients, width, rounds = study.profiles[name]
+    app = next((prefix for prefix in ("alternate", "pause")
+                if name.startswith(prefix)), "compare")
+    cmd = [binary(directory, item["arm"], app), item["engine"], case,
+           item["budget"], jobs, clients, width, rounds]
+    start = bench.host_ticks()
+    out = subprocess.check_output(list(map(str, cmd)), text=True, timeout=30)
+    delta = bench.host_delta(start, bench.host_ticks())
+    data, = csv.DictReader(out.splitlines())
+    validate({**{k: str(v) for k, v in item.items()}, **data}, item, study)
+    row = {**item, **data, **delta}
+    return row
+
+
 def collect(output, study=ORIGINAL, trial=None):
     output.parent.mkdir(exist_ok=True, parents=True)
     directory = ROOT / "target" / "bursts" / output.stem
@@ -163,18 +179,7 @@ def collect(output, study=ORIGINAL, trial=None):
         for item in plan(study):
             if trial is not None and trial != item["trial"]:
                 continue
-            name = item["profile"]
-            case, jobs, clients, width, rounds = study.profiles[name]
-            app = next((prefix for prefix in ("alternate", "pause")
-                        if name.startswith(prefix)), "compare")
-            cmd = [binary(directory, item["arm"], app), item["engine"], case,
-                   item["budget"], jobs, clients, width, rounds]
-            start = bench.host_ticks()
-            out = subprocess.check_output(list(map(str, cmd)), text=True, timeout=30)
-            delta = bench.host_delta(start, bench.host_ticks())
-            data, = csv.DictReader(out.splitlines())
-            validate({**{k: str(v) for k, v in item.items()}, **data}, item, study)
-            row = {**item, **data, **delta}
+            row = execute(directory, item, study)
             if writer is None:
                 writer = csv.DictWriter(f, fieldnames=row, lineterminator="\n")
                 if not append:

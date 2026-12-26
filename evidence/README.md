@@ -23,6 +23,8 @@ reproduction. See the [runtime design](../docs/runtime.md) for current policy.
 - [Adjacent group sizes](../experiments/bursts/BOUNDARIES.md) and
   [incremental sharing](../experiments/bursts/INCREMENTAL.md) check costly,
   tiny, alternating and paused children at the handoff boundaries.
+- [Fresh request after a handoff](../experiments/bursts/FRESH.md) includes
+  300 repeated triples and 18 paired controls at each affinity setting.
 - [Initial x86 audit](analysis/linux-x86.md) and [flip-queue experiment](../experiments/flip/README.md)
   cover earlier revisions. [Kernel accounting](kernel/README.md) explains why
   counting context switches alone can give the wrong answer.

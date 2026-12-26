@@ -4,7 +4,9 @@ Measured sharing recovered parallelism for costly siblings. It also exposed
 a tail problem between independent requests, and a sharp change at 129
 children. The [adjacent-width study](BOUNDARIES.md) follows that change
 through 129, 257 and 513 children. A [second study](INCREMENTAL.md) checks
-the CPU cost when cheap groups cross those boundaries. The runs here
+the CPU cost when cheap groups cross those boundaries. The
+[coordinator drain study](FRESH.md) checks a rarer first-batch delay
+with 300 additional paired trials against stock Tokio. The runs here
 separate the original sharing change from the fix
 for the first request after another group. The [current policy](../../docs/runtime.md)
 can differ from both revisions.

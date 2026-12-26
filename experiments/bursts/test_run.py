@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import unittest
 
+import arrival
 import boundaries
 import confirm
 import lease
@@ -89,6 +90,26 @@ class PairedStudy(unittest.TestCase):
             row[key] = "500"
         with self.assertRaisesRegex(ValueError, "missing delayed poll"):
             run.validate(row, item, study)
+
+    def test_lone_request_and_costly_repetitions(self):
+        study = arrival.study()
+        self.assertEqual(study.versions["before"], boundaries.study(True).versions["after"])
+        self.assertEqual(len(list(run.plan(study))), 1476)
+        path = Path(__file__).with_name("arrival.csv")
+        with redirect_stdout(StringIO()) as buf:
+            arrival.summary(path, study)
+        self.assertEqual(buf.getvalue(), path.with_suffix(".md").read_text())
+        with redirect_stdout(StringIO()) as buf:
+            arrival.pinned(path)
+        self.assertEqual(buf.getvalue(), path.with_name("arrival-pinned.md").read_text())
+        with arrival.tails_path(path).open(newline="") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(len(rows), 900)
+        with self.assertRaisesRegex(ValueError, "repetition count"):
+            arrival.read_tails(rows[:-3], study)
+        rows[3], rows[4] = rows[4], rows[3]
+        with self.assertRaisesRegex(ValueError, "wrong"):
+            arrival.read_tails(rows, study)
 
 
 if __name__ == "__main__":

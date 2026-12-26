@@ -1,0 +1,27 @@
+{
+  "binaries": {
+    "after/alternate": "7dbfc5e5f74601ab46e2d9aa63842618575358a33049a86ad61fb80e5e091c1d",
+    "after/compare": "da42c8c31523b7794d0e9fbb7e0344fe9645e1483e378a2a6dbe9fbed518d950",
+    "after/pause": "36341d516a18f0516e48a3dbabe38eb145c1302278f26022c93b065b533b01b4",
+    "before/alternate": "d6da0b72e44efa9d461b0b89c1b30290cd6f9cbd47e03a2c204f0000c5568478",
+    "before/compare": "f4717c004104c3b51d18635aa448a1e8c574a0d558ca56fa07535c7e4dd19616",
+    "before/pause": "6273c00de5e4ec8440db785b08c724390b3345452b7d03a3d28c75fbcb8af943"
+  },
+  "cpus": 8,
+  "flags": "",
+  "inputs": {
+    "Cargo.lock": "584a422e2bd1c08e234e2eeacdeabb3af08e94ac39335a424859cc3836cae57d",
+    "Cargo.toml": "a165f9950cf214eb8926056243880469c1feb94324308d943890cf9ca9145ba4",
+    "examples/compare.rs": "3479054461aa91d7b9538e2228a743f283f5f6889372c6abddcfda7e5c7b02f2",
+    "examples/shared/usage.rs": "20ec224216911b997a05af969309ef856b02949a6245be783742d91bb131ed39",
+    "examples/shared/work.rs": "0416d6d1588d9d40b96734e8659753d4ece8d9ed89639ccc620645fb2eb621fc"
+  },
+  "machine": "x86_64",
+  "release": "7.0.0-44-generic",
+  "revisions": {
+    "after": "e4a7b40623154164742c17bdc1dacad5b040faa3",
+    "before": "98ea057a0a49c9e8b9398a5280c1a073ab2227b0"
+  },
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6",
+  "system": "Linux"
+}
