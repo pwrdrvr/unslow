@@ -220,12 +220,12 @@ impl Lane {
         }
     }
 
-    fn next(&self, worker: usize) -> Option<Job> {
+    fn next(&self, worker: usize, stopping: &AtomicBool) -> Option<Job> {
         let slot = worker / self.stride;
         let mut q = lock(&self.queue);
         q.polling[slot] = false;
         loop {
-            if q.closed {
+            if q.closed || stopping.load(Acquire) {
                 return None;
             }
             if q.driver == slot {
@@ -320,7 +320,7 @@ impl Core {
 
     pub fn work(&self, worker: usize) {
         let lane = &self.lanes[worker % self.lanes.len()];
-        while let Some(task) = lane.next(worker) {
+        while let Some(task) = lane.next(worker, &self.stopping) {
             task.run(lane.id);
         }
     }
@@ -362,8 +362,9 @@ impl Core {
             let _guard = lock(&self.watch.active);
             self.watch.signal.notify_one();
         }
-        // No user code may run under any queue lock. Clearing the registries
-        // also breaks the only runtime-owned cycles with dormant tasks.
+        // First detach every queue. A destructor may wake tasks on another
+        // lane, and must never run under a queue lock or before the cutoff.
+        let mut detached = Vec::with_capacity(self.lanes.len());
         for lane in &self.lanes {
             let mut q = lock(&lane.queue);
             q.closed = true;
@@ -373,7 +374,9 @@ impl Core {
             for signal in &lane.signals {
                 signal.notify_one();
             }
-            drop(q);
+            detached.push((live, fifo, hot));
+        }
+        for (live, fifo, hot) in detached {
             drop((fifo, hot));
             for entry in live.slots {
                 if let Entry::Live(task) = entry {
@@ -412,6 +415,7 @@ struct Request {
 struct Balancer {
     observed: Vec<Observation>,
     idle: Vec<usize>,
+    reserves: Vec<(usize, u64)>,
     requests: Vec<Request>,
 }
 
@@ -426,6 +430,7 @@ impl Balancer {
                 owners
             ],
             idle: Vec::with_capacity(owners),
+            reserves: Vec::with_capacity(owners),
             requests: Vec::with_capacity(owners),
         }
     }
@@ -433,6 +438,7 @@ impl Balancer {
     fn check(&mut self, core: &Core, now: Instant) {
         self.requests.clear();
         self.idle.clear();
+        self.reserves.clear();
         let mut progressing = None;
         let config = &core.config;
         for lane in &core.lanes {
@@ -447,29 +453,40 @@ impl Balancer {
                 self.idle.push(lane.id);
                 continue;
             }
-            if stalled && q.depth() > 0 {
+            if stalled {
                 if let Some(slot) = q.polling.iter().position(|&busy| !busy) {
+                    if q.depth() == 0 {
+                        // Uneven pools may have the only available reserve on
+                        // a different stalled lane. Leave it parked until needed.
+                        self.reserves.push((lane.id, q.stats.polls));
+                        continue;
+                    }
                     // One O(1) change leases the entire lane to a parked
                     // reserve. The old poll cannot be interrupted or migrated.
                     q.driver = slot;
                     q.last_move = Some(now);
                     q.stats.handoffs += 1;
                     lane.signals[slot].notify_one();
-                } else {
+                } else if q.depth() > 0 {
                     self.requests.push(Request {
                         source: lane.id,
                         turn: q.stats.polls,
                         reason: Reason::Stall,
                     });
                 }
-            } else if let Some(reason) = q.pressure(now, config) {
-                self.requests.push(Request {
-                    source: lane.id,
-                    turn: q.stats.polls,
-                    reason,
-                });
-            } else if !stalled && progressing.is_none_or(|(n, _)| q.depth() < n) {
-                progressing = Some((q.depth(), lane.id));
+            } else {
+                // Even a heavily loaded but progressing owner can be the
+                // only place left to run a child behind a blocked poll.
+                if progressing.is_none_or(|(n, _)| q.depth() < n) {
+                    progressing = Some((q.depth(), lane.id));
+                }
+                if let Some(reason) = q.pressure(now, config) {
+                    self.requests.push(Request {
+                        source: lane.id,
+                        turn: q.stats.polls,
+                        reason,
+                    });
+                }
             }
         }
         // Stalled polls have priority. A busy-but-progressing lane may accept
@@ -480,22 +497,30 @@ impl Balancer {
                 .iter()
                 .filter(|r| (r.reason == Reason::Stall) == stall)
             {
-                let destination = self.idle.pop().or_else(|| {
-                    if stall {
-                        progressing.take().map(|(_, id)| id)
-                    } else {
-                        None
+                let destination = self.idle.pop().map(|id| (id, None)).or_else(|| {
+                    if !stall {
+                        return None;
                     }
+                    self.reserves
+                        .pop()
+                        .map(|(id, turn)| (id, Some(turn)))
+                        .or_else(|| progressing.take().map(|(_, id)| (id, None)))
                 });
-                let Some(destination) = destination else {
+                let Some((destination, reserve_turn)) = destination else {
                     break;
                 };
-                Self::transfer(core, request, destination, now);
+                Self::transfer(core, request, destination, reserve_turn, now);
             }
         }
     }
 
-    fn transfer(core: &Core, request: &Request, destination: usize, now: Instant) {
+    fn transfer(
+        core: &Core,
+        request: &Request,
+        destination: usize,
+        reserve_turn: Option<u64>,
+        now: Instant,
+    ) {
         let config = &core.config;
         let target = &core.lanes[destination];
         let Ok(mut src) = core.lanes[request.source].queue.try_lock() else {
@@ -504,7 +529,12 @@ impl Balancer {
         let Ok(mut dst) = target.queue.try_lock() else {
             return;
         };
-        if src.closed || dst.closed || src.depth() == 0 {
+        if src.closed
+            || dst.closed
+            || src.depth() == 0
+            || src.leased(now, config.cooldown)
+            || dst.leased(now, config.cooldown)
+        {
             return;
         }
         let (reason, count) = if request.reason == Reason::Stall {
@@ -521,6 +551,17 @@ impl Balancer {
             };
             (reason, src.depth() / 2)
         };
+        if let Some(turn) = reserve_turn
+            && turn == dst.stats.polls
+            && dst.polling[dst.driver]
+        {
+            let Some(slot) = dst.polling.iter().position(|&busy| !busy) else {
+                return;
+            };
+            dst.driver = slot;
+            dst.stats.handoffs += 1;
+            target.signals[slot].notify_one();
+        }
         // Bound time spent holding both locks, even on extreme fanout.
         for _ in 0..count.min(256) {
             let mut item = src.fifo.pop_front().or_else(|| src.hot.take()).unwrap();
