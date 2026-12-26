@@ -20,6 +20,30 @@ fn wait_idle(handle: &Handle) {
 }
 
 #[test]
+fn closing_a_deep_chain_does_not_recurse_through_join_wakers() {
+    // FIFO admission puts the child in the slab before its parent. Cancelling
+    // the child wakes the parent, which must wait its own turn in the sweep.
+    let rt = Builder::new_multi_thread()
+        .worker_threads(1)
+        .build()
+        .unwrap();
+    let handle = rt.handle().clone();
+    let depth = if cfg!(miri) { 8 } else { 8192 };
+    let mut child = rt.spawn(pending::<()>());
+    for _ in 0..depth {
+        child = rt.spawn(async move {
+            let _ = child.await;
+        });
+    }
+    block_on(rt.spawn(async {})).unwrap();
+    wait_idle(&handle);
+    assert_eq!(handle.metrics().live, depth + 1);
+    drop(rt);
+    assert!(block_on(child).unwrap_err().is_cancelled());
+    assert_eq!(handle.metrics().live, 0);
+}
+
+#[test]
 fn shutdown_stops_all_owners_before_calling_user_destructors() {
     struct HoldDrop(mpsc::Sender<()>, mpsc::Receiver<()>);
     impl Drop for HoldDrop {

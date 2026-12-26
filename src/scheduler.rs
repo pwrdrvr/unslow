@@ -361,8 +361,10 @@ impl Lane {
     fn push(&self, task: Job) {
         let mut q = lock(&self.queue);
         if q.closed {
-            drop(q);
-            task.close();
+            // Only an idle -> notified transition gets here. Idle tasks
+            // always have a home registry entry. Shutdown owns that entry
+            // and will close it in its sweep. Closing here would recurse
+            // through an arbitrarily deep chain of join waiters.
             return;
         }
         let placed = self.id + self.stride * q.driver;
@@ -383,8 +385,6 @@ impl Lane {
             self.push(task);
         } else if let Some(core) = self.core.upgrade() {
             core.lanes[owner].push(task);
-        } else {
-            task.close();
         }
     }
 
