@@ -51,6 +51,61 @@ user and system time for the entire process in the measurement window.
   driver threads can run concurrently. See the [affinity comparison](../../evidence/pinned.md)
   for an earlier revision, or [all controls](linux.md) for this build.
 
+## Same comparison on an Apple M2 Max
+
+The [Mac run](m2.md) repeated all 1,332 processes at `1309075` and
+`8fff32c` with identical [source inputs](m2-wave.json) and the same
+stock Tokio control. See the [raw trials](m2-wave.csv) and
+[toolchain and hardware](m2-machine.txt). The M2 Max has eight
+performance cores and four efficiency cores. The run used a reserved
+window on the shared machine. macOS chose placement.
+
+The table reads **before / after / Tokio** for U1, with eight workers
+except where a budget is shown. Tails include ordered collection.
+
+| Work | CPU ns/job | Thousands of jobs/s | p99 µs |
+| --- | ---: | ---: | ---: |
+| Chain at 1 | 273 / 278 / 356 | 3667 / 3587 / 2808 | 16.3 / 15.6 / 18.0 |
+| Chain at 4 | 393 / 382 / 1991 | 8596 / 9256 / 1999 | 7.2 / 8.7 / 35.8 |
+| Chain at 8 | 473 / 495 / 3830 | 13978 / 11972 / 2016 | 5.1 / 5.7 / 38.5 |
+| 32 costly | 22367 / 27071 / 25909 | 45 / 188 / 220 | 739 / 301 / 162 |
+| 32 alternating | 11205 / 14805 / 14217 | 90 / 328 / 318 | 373 / 143 / 115 |
+| 128 medium | 1585 / 1590 / 2580 | 1164 / 1142 / 1708 | 142 / 137 / 88 |
+| 128 costly | 22943 / 24579 / 24639 | 81 / 259 / 285 | 2059 / 1938 / 478 |
+| Echo | 43697 / 43507 / 30810 | 144 / 146 / 144 | 436 / 433 / 361 |
+
+- Both U1 and U4 beat their respective stock control on median CPU
+  and throughput in 17 of 21 standard settings. All six pairs agreed
+  in 17 settings for U1 and 15 for U4. This count excludes the added
+  single-parent stress cases and imposes no latency condition. U1
+  chain at eight beat stock in every pair but lost 14% of its median
+  throughput against the previous Unslow revision.
+- With 32 costly siblings, U1 throughput rose 4.16× and CPU per job
+  rose 21%. Dequeues on other workers rose from a median 5.5 to 3,515
+  out of 4,096 jobs. System time rose from 2.05 to 10.47 ms and
+  switches from 315 to 1,820 per run. At medium cost and width 128,
+  exactly half the jobs moved in the median run under both policies.
+  Utilization stayed near 1.8 cores. The costly width-128 tail problem
+  also reproduced, before the later fixes studied below.
+- The [calibration](m2-calibrate.csv) measured 200,001 Mach calls and
+  39 switches for 200,000 OS yields, compared with one Mach call in
+  the empty control. A single task yielding 200,000 times gave 1 / 3 / 3
+  Mach calls for Tokio / U1 / U4. In a separate half-second idle interval
+  each pool recorded one switch and 23 / 63 / 63 µs of process CPU.
+  Unslow recorded no new polls or coordinator checks during idle.
+- In the [blocked-parent probe](m2-rescue.csv), U4 received 100/100
+  signals before the 20 ms timeout at each budget, with p99 from 0.96
+  to 1.36 ms. U1 did so at 2, 4 and 8. U1 at one and stock Tokio at
+  all four budgets received 0/100. This is a deliberate synchronous
+  wait inside a poll. A signal can arrive before the parent sleeps.
+- [Before](m2-before-native.csv) and [after](m2-after-native.csv)
+  disassembly shows the same five `Runnable::run` instruction counts
+  and the same 5, 16, 11, 11, 5 inline LSE sites. Both `Lane::push`
+  and `Lane::retire` have two LSE sites each. These are static counts
+  from linked Arm code. They cannot attribute the measured cost to a
+  specific atomic operation. The [release test log](m2-tests.txt)
+  contains 55 passes for `8fff32c`.
+
 ## Why did the first batch take so long?
 
 The bulk benchmark warms the runtime with one eighth of the work. Its
@@ -167,6 +222,7 @@ Replay the saved rows offline from the repository root.
 ```sh
 python3 -B -m unittest discover -s experiments/bursts
 python3 -B experiments/bursts/report.py experiments/bursts/linux-wave.csv | diff - experiments/bursts/linux.md
+python3 -B experiments/bursts/report.py experiments/bursts/m2-wave.csv | diff - experiments/bursts/m2.md
 python3 -B experiments/bursts/lease.py --summary experiments/bursts/lease.csv
 python3 -B experiments/bursts/confirm.py --summary experiments/bursts/confirm.csv
 ```

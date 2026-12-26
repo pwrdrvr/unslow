@@ -56,6 +56,35 @@ class PairedStudy(unittest.TestCase):
                     report.report(info.with_suffix(".csv"))
                 self.assertEqual(buf.getvalue(), saved.read_text())
 
+    def test_mac_controls_are_complete_and_match_the_linux_workload(self):
+        root = Path(__file__).parent
+        mac = json.loads((root / "m2-wave.json").read_text())
+        linux = json.loads((root / "linux-wave.json").read_text())
+        self.assertEqual(mac["inputs"], linux["inputs"])
+        with (root / "m2-rescue.csv").open() as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(len(rows), 12)
+        self.assertEqual({(r["engine"], int(r["budget"])) for r in rows},
+                         {(e, n) for e in run.bench.ENGINES for n in (1, 2, 4, 8)})
+        for row in rows:
+            self.assertEqual((row["rounds"], row["fuse_ms"]), ("100", "20"))
+            self.assertLessEqual(int(row["before_fuse"]), 100)
+            self.assertEqual(int(row["workers"]), int(row["budget"]) *
+                             (4 if row["engine"] == "unslow4" else 1))
+            tails = [int(row[key]) for key in ("p50_ns", "p95_ns", "p99_ns", "max_ns")]
+            self.assertEqual(tails, sorted(tails))
+        with (root / "m2-calibrate.csv").open() as f:
+            controls = list(csv.DictReader(f))
+        expected = {"control", "os_yield"}
+        for engine in run.bench.ENGINES:
+            expected.update({engine + "_yield", engine + "_idle_8"})
+        self.assertEqual({r["case"] for r in controls}, expected)
+        self.assertEqual(len(controls), len(expected))
+        for row in controls:
+            self.assertEqual(int(row["iterations"]), 0 if "idle" in row["case"] else 200000)
+            self.assertEqual(int(row["switches"]), int(row["voluntary"]) +
+                             int(row["involuntary"]))
+
     def test_confirmation_and_lease_schedules(self):
         for name, module in (("lease", lease), ("confirm", confirm)):
             path = Path(__file__).with_name(name + ".csv")

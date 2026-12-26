@@ -77,7 +77,9 @@ does not change that. Use an explicit builder instead of `#[tokio::main]`.
 
 A framework can run its own connection task on the dedicated Tokio thread.
 Application code called there can use the Unslow alias to spawn work on
-the owner pool. The connection itself stays on the driver, so long
+the owner pool. The [Axum HTTP test](regression/applications/axum/README.md)
+checks this path and an explicit handle using one service implementation.
+The connection itself stays on the driver, so long
 synchronous handlers can delay other connections and timers. On unrelated
 threads, pass an Unslow `Handle` explicitly.
 

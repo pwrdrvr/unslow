@@ -1,0 +1,22 @@
+8fff32ca6002b6f49781bd780ff587fbe5d8bd0c
+rustc 1.94.1 (e408947bf 2026-03-25)
+binary: rustc
+commit-hash: e408947bfd200af42db322daf0fadfe7e26d3bd1
+commit-date: 2026-03-25
+host: aarch64-apple-darwin
+release: 1.94.1
+LLVM version: 21.1.8
+cargo 1.94.1 (29ea6fb6a 2026-03-24)
+Python 3.15.2
+ProductName:		macOS
+ProductVersion:		27.3
+BuildVersion:		26C62
+Darwin 27.3.0 arm64
+machdep.cpu.brand_string: Apple M2 Max
+hw.logicalcpu: 12
+hw.physicalcpu: 12
+hw.perflevel0.physicalcpu: 8
+hw.perflevel1.physicalcpu: 4
+951e91c7dc30e1ddd4ba9167bf11865cec8d9b9283a244f209c63df2ea726efd  experiments/bursts/run.py
+08a686f5a870690e20b609718d38fa2b50413c009d5ed13ee95c1c5ab47dcffe  scripts/bench.py
+88a484c3c7b49e797ef666ae86e2e9119bf16721a83c6e9b6735fe2bd3aa9418  scripts/inspect_native.py
