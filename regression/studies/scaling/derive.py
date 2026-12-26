@@ -4,6 +4,7 @@ import csv
 import io
 import math
 from collections import defaultdict
+from hashlib import sha256
 from pathlib import Path
 from statistics import median
 import sys
@@ -61,10 +62,16 @@ def attribution(ones, targets):
     return values
 
 
-def study():
+DRIVER = HERE.parents[2] / "experiments/bursts/comparison-pinned.csv"
+DRIVER_SHA = "f1326dd36dacde41cfd609fc4ace5b5f319d3b36a62f89bd36e38d3d26b83715"
+
+
+def study(inputs=None):
     signatures = {}
-    for host in HOSTS:
-        with (ROOT / host / "pinned.csv").open() as f:
+    if inputs is None:
+        inputs = {host: ROOT / host / "pinned.csv" for host in HOSTS}
+    for host, path in inputs.items():
+        with path.open() as f:
             rows = list(csv.DictReader(f))
         check(rows)
         groups = defaultdict(list)
@@ -91,21 +98,70 @@ def study():
                     yield {k: round(v, 6) if isinstance(v, float) else v for k, v in values.items()}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true")
-    args = parser.parse_args()
-    rows = list(study())
+def step(groups, case, engine):
+    """Compare four to eight CPUs. Omit the same scheduler order at both widths."""
+    runs = [{r["trial"]: r for r in groups[case, engine, n]} for n in (4, 8)]
+    require(len(runs[0]) == 6 and runs[0].keys() == runs[1].keys(), "unpaired width comparison")
+    require(len({(r["jobs"], r["checksum"]) for group in runs for r in group.values()}) == 1,
+            "changed width inputs")
+
+    def ratios(skip=None):
+        a, b = (tuple(r for trial, r in group.items() if trial != skip) for group in runs)
+        def wall(rows):
+            return sum(int(r["wall_ns"]) for r in rows)
+        def cpu(rows):
+            return sum(int(r["user_us"]) + int(r["sys_us"]) for r in rows)
+        return dict(speedup=wall(a)/wall(b), cpu_ratio=cpu(b)/cpu(a),
+                    p99_ratio=median(int(r["p99_ns"]) for r in b)/median(int(r["p99_ns"]) for r in a))
+
+    result = ratios()
+    sensitivity = [ratios(label) for label in runs[0]]
+    for key in list(result):
+        result[key+"_omit_min"] = min(r[key] for r in sensitivity)
+        result[key+"_omit_max"] = max(r[key] for r in sensitivity)
+    return {k: round(v, 6) for k, v in result.items()}
+
+
+def steps(inputs):
+    for host, path in inputs.items():
+        with path.open() as f:
+            rows = list(csv.DictReader(f))
+        check(rows)
+        groups = defaultdict(list)
+        for r in rows:
+            groups[r["profile"], r["engine"], int(r["budget"])].append(r)
+        for case in sorted({k[0] for k in groups}):
+            for engine in NAMES:
+                yield dict(host=host, case=case, engine=engine, **step(groups, case, engine))
+
+
+def save(path, rows, checking):
     output = io.StringIO()
     writer = csv.DictWriter(output, rows[0].keys(), lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
-    path = HERE / "scaling.csv"
-    if args.check:
-        require(path.read_bytes() == output.getvalue().encode(), "scaling.csv differs")
+    if checking:
+        require(path.read_bytes() == output.getvalue().encode(), path.name + " differs")
     else:
         path.write_bytes(output.getvalue().encode())
-    print("Verified", len(rows), "settings from", len(rows) * 6, "affinity runs")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    require(sha256(DRIVER.read_bytes()).hexdigest() == DRIVER_SHA, "different driver comparison")
+    inputs = {host: ROOT / host / "pinned.csv" for host in HOSTS}
+    inputs["guest"] = DRIVER
+    rows = list(study(inputs))
+    original = [r for r in rows if r["host"] in HOSTS]
+    guest = [r for r in rows if r["host"] == "guest"]
+    comparisons = list(steps(inputs))
+    require((len(original), len(guest), len(comparisons)) == (189, 63, 84), "incomplete comparison")
+    save(HERE/"scaling.csv", original, args.check)
+    save(HERE/"driver.csv", guest, args.check)
+    save(HERE/"steps.csv", comparisons, args.check)
+    print("Verified 189 original and 63 driver settings from 1512 affinity runs and 84 width comparisons")
 
 
 if __name__ == "__main__":

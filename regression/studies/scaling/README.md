@@ -1,5 +1,10 @@
 # When more CPU buys more work
 
+The original three machines and the [later eight-vCPU guest](#does-doubling-from-four-to-eight-pay)
+ran the same work. The guest used a newer scheduler and a different
+toolchain. Compare widths within each run. The two series cannot measure
+the effect of upgrading the runtime.
+
 Thirty-two independent client chains are enough to keep all eight CPUs
 busy on Linux. What matters is how much work those CPUs finish. In the
 AMD runs, Tokio used the equivalent of 7.93 CPUs and completed 1.51× as
@@ -83,10 +88,57 @@ echo U4 scales to 8.53× at eight CPUs, yet reaches just 5.11× the
 one-CPU Tokio throughput. Eight-CPU Tokio reaches 6.22× with a p99 of
 119 µs against U4's 252 µs. Check both baselines and the tails.
 
+## Does doubling from four to eight pay?
+
+The first three rows are the original nested chains above. The last
+uses [378 more pinned windows](../../../experiments/bursts/comparison-pinned.csv)
+from a [separate guest run](../../../experiments/bursts/RELEASE.md)
+at `5ac68ac`. Each cell reads **rate at eight divided by rate at
+four / CPU cost per job at eight divided by cost at four**.
+Perfect scaling in this step gives 2 / 1.
+
+| Machine | Tokio | U1 | U4 |
+| --- | ---: | ---: | ---: |
+| Intel Xeon 8488C | 1.31 / 1.51 | 1.99 / 1.04 | 1.98 / 0.99 |
+| AMD EPYC 9R14 | 1.13 / 1.75 | 2.01 / 0.97 | 1.47 / 1.03 |
+| Graviton3 | 1.39 / 1.43 | 3.05 / 0.99 | 1.90 / 1.05 |
+| AMD guest, newer build | 0.95 / 1.87 | 1.11 / 1.35 | 1.38 / 1.11 |
+
+The 3.05× step on Graviton starts from weak four-CPU utilization. U1
+used 2.55 CPUs there and 7.69 at eight. Its speedup from one to eight
+remains 7.16×. A fast local step can hide a poor starting point.
+
+On the newer guest, U1 completed 2.29, 7.95 and 8.81 million jobs/s
+at one, four and eight CPUs. U4 completed 2.20, 7.37 and 10.16.
+These are the rates over all six windows, including slow ones.
+The [median process rates](../../../experiments/bursts/RELEASE.md)
+answer a different question. The guest had 161 stolen ticks in 29,451
+across the affinity runs. Its threads shared the allowed CPUs with
+each other and could experience OS or host interference.
+
+* Going from four to eight on U1, CPU per job rose 469 → 634 ns,
+  while median p99 fell 12.14 → 8.65 µs. Relative to one CPU, U1
+  achieved 3.85× throughput and U4 4.61×. Tokio achieved 1.05×.
+* The gap between U1's elapsed time and ideal eight-way scaling was
+  58.90 ns per job. Additional user CPU accounts for 23.92 ns of
+  that gap and system CPU for 0.69 ns. The remaining 34.28 ns
+  reflects unused capacity by the identity above.
+* For external submissions the step went backward. U1 achieved 0.79×
+  its four-CPU rate with 1.24× the CPU per job and 1.84× the p99.
+  U4 achieved 0.77× the rate with 1.27× the CPU and 2.13× the p99.
+
+The [84 four-to-eight comparisons](steps.csv) also report the minimum
+and maximum after dropping each of the six scheduler orders in turn,
+using the same omission at both widths. The guest chain rate ratio
+ranged from 1.04 to 1.22 on U1 and 1.31 to 1.43 on U4. The omissions
+overlap and are a sensitivity check. Width order was fixed. These
+ranges do not bound systematic changes between windows.
+
 ## Replay
 
 Run these commands here from a checkout that contains the original
-[measurements](../../../evidence/measurements). Python's standard library
+[measurements](../../../evidence/measurements) and the [guest
+series](../../../experiments/bursts/comparison-pinned.csv). Python's standard library
 is sufficient.
 
 ```sh
@@ -95,8 +147,8 @@ python3 -B derive.py --check
 ```
 
 The script validates all six orders, trial counts, fixed inputs and
-checksums, then checks the cost identity before rounding. [All 189
-settings](scaling.csv) include raw costs per job in ns, switches per job,
+checksums, then checks the cost identity before rounding. The [189 original
+settings](scaling.csv) and [63 guest settings](driver.csv) include raw costs per job in ns, switches per job,
 mean equivalent cores, million jobs/s, and latency percentiles in ns.
 `speedup`, `cpu_ratio` and the latency ratios use that implementation's
 one-CPU run. `vs_stock_one` and `vs_stock_same` compare throughput with
