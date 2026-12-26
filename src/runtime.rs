@@ -1,0 +1,403 @@
+//! Runtime construction, submission, and observability.
+
+use crate::context;
+use crate::scheduler::Core;
+use crate::task::{JoinHandle, accepted_or_cancelled};
+use std::future::Future;
+use std::io;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+pub(crate) struct Config {
+    pub cpu_budget: usize,
+    pub workers: usize,
+    pub owners: usize,
+    pub stall: Duration,
+    pub interval: Duration,
+    pub delay: Duration,
+    pub cooldown: Duration,
+    pub overload: usize,
+}
+
+/// Configure a worker pool. By default it has four workers per available CPU,
+/// one owner per CPU, and three parked reserves per owner.
+#[derive(Debug, Clone)]
+pub struct Builder {
+    budget: Option<usize>,
+    workers: Option<usize>,
+    multiplier: usize,
+    busy: Option<usize>,
+    stall: Duration,
+    interval: Duration,
+    delay: Duration,
+    cooldown: Duration,
+    overload: usize,
+    #[cfg(feature = "tokio")]
+    drivers: bool,
+}
+
+impl Default for Builder {
+    fn default() -> Self {
+        Self::new_multi_thread()
+    }
+}
+
+impl Builder {
+    /// Create a builder without an I/O driver.
+    pub fn new_multi_thread() -> Self {
+        Self {
+            budget: None,
+            workers: None,
+            multiplier: 4,
+            busy: None,
+            stall: Duration::from_micros(500),
+            interval: Duration::from_micros(250),
+            delay: Duration::from_micros(500),
+            cooldown: Duration::from_millis(1),
+            overload: 32,
+            #[cfg(feature = "tokio")]
+            drivers: false,
+        }
+    }
+
+    /// Request an exact number of physical worker threads. By default all
+    /// are active owners unless limited by `cpu_budget` or `busy_target`.
+    pub fn worker_threads(&mut self, n: usize) -> &mut Self {
+        self.workers = Some(n);
+        self
+    }
+
+    /// Limit normal polling concurrency, independently of the thread count.
+    /// This is a scheduling target, not OS affinity or a hard CPU quota.
+    pub fn cpu_budget(&mut self, n: usize) -> &mut Self {
+        self.budget = Some(n);
+        self
+    }
+
+    /// Set physical workers per budgeted CPU, overriding `worker_threads`.
+    /// Extra workers wait for evidence of a stall.
+    pub fn threads_per_cpu(&mut self, factor: usize) -> &mut Self {
+        self.multiplier = factor;
+        self.workers = None;
+        self
+    }
+
+    /// Target this percentage (1..=100) of physical workers as queue owners,
+    /// rounded up, capped at the CPU budget. The default uses the full budget.
+    pub fn busy_target(&mut self, percent: usize) -> &mut Self {
+        self.busy = Some(percent);
+        self
+    }
+
+    /// Minimum time with no dequeue progress during a poll before rescue.
+    pub fn stall_threshold(&mut self, duration: Duration) -> &mut Self {
+        self.stall = duration;
+        self
+    }
+
+    /// Sample interval while work is active. Idle workers always park.
+    pub fn check_interval(&mut self, duration: Duration) -> &mut Self {
+        self.interval = duration;
+        self
+    }
+
+    /// Oldest queued age permitting a split when at least two items wait.
+    pub fn queue_delay(&mut self, duration: Duration) -> &mut Self {
+        self.delay = duration;
+        self
+    }
+
+    /// Depth permitting a split without waiting for the delay threshold.
+    pub fn overload_threshold(&mut self, depth: usize) -> &mut Self {
+        self.overload = depth;
+        self
+    }
+
+    /// Minimum time between transfers involving the same owner.
+    pub fn cooldown(&mut self, duration: Duration) -> &mut Self {
+        self.cooldown = duration;
+        self
+    }
+
+    /// Enable the separate Tokio I/O and time driver when compiled with
+    /// feature `tokio`. Without the feature, there are no drivers to enable.
+    pub fn enable_all(&mut self) -> &mut Self {
+        #[cfg(feature = "tokio")]
+        {
+            self.drivers = true;
+        }
+        self
+    }
+
+    fn config(&self) -> io::Result<Config> {
+        let cpu_budget = self.budget.or(self.workers).unwrap_or_else(|| {
+            thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(1)
+        });
+        let workers = self
+            .workers
+            .or_else(|| cpu_budget.checked_mul(self.multiplier))
+            .ok_or_else(|| io::Error::other("worker count overflow"))?;
+        if workers == 0
+            || cpu_budget == 0
+            || workers > 4096
+            || !matches!(self.busy, None | Some(1..=100))
+            || self.interval.is_zero()
+            || self.stall.is_zero()
+            || self.delay.is_zero()
+            || self.cooldown.is_zero()
+            || self.overload < 2
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "require 1..=4096 workers, a positive budget, 1..=100% busy target, positive durations and overload depth >= 2",
+            ));
+        }
+        let owners = cpu_budget.min((workers * self.busy.unwrap_or(100)).div_ceil(100));
+        Ok(Config {
+            cpu_budget,
+            workers,
+            owners,
+            stall: self.stall,
+            interval: self.interval,
+            delay: self.delay,
+            cooldown: self.cooldown,
+            overload: self.overload,
+        })
+    }
+
+    /// Validate the settings and start the worker pool. On a thread creation
+    /// error any workers already started are shut down.
+    pub fn build(&self) -> io::Result<Runtime> {
+        let config = self.config()?;
+        #[cfg(feature = "tokio")]
+        let driver = self.drivers.then(Driver::new).transpose()?;
+        let core = Core::new(
+            config,
+            #[cfg(feature = "tokio")]
+            driver.as_ref().map(|d| d.handle.clone()),
+        );
+        let mut runtime = Runtime {
+            handle: Handle { core: core.clone() },
+            threads: Vec::with_capacity(core.config.workers + 1),
+            background: false,
+            #[cfg(feature = "tokio")]
+            driver,
+        };
+        for worker in 0..core.config.workers {
+            let handle = runtime.handle.clone();
+            let thread = thread::Builder::new()
+                .name(format!("unslow-{worker}"))
+                .spawn(move || {
+                    context::enter(&handle, Some(worker), || handle.core.work(worker))
+                })?;
+            runtime.threads.push(thread);
+        }
+        if core.config.workers > 1 {
+            runtime.threads.push(
+                thread::Builder::new()
+                    .name("unslow-coordinator".into())
+                    .spawn(move || core.coordinate())?,
+            );
+        }
+        Ok(runtime)
+    }
+}
+
+/// The owner of a worker pool. Drop cancels pending work and waits for
+/// in-flight polls to return. Drop from a pool thread detaches to avoid
+/// waiting for itself. A blocking poll cannot be forcibly stopped.
+pub struct Runtime {
+    handle: Handle,
+    threads: Vec<thread::JoinHandle<()>>,
+    background: bool,
+    #[cfg(feature = "tokio")]
+    driver: Option<Driver>,
+}
+
+impl Runtime {
+    /// Start a default pool with all compiled-in drivers enabled.
+    pub fn new() -> io::Result<Self> {
+        Builder::new_multi_thread().enable_all().build()
+    }
+
+    /// Get a clonable submission handle.
+    pub fn handle(&self) -> &Handle {
+        &self.handle
+    }
+
+    /// Spawn a future. See `Handle::spawn`.
+    pub fn spawn<F>(&self, future: F) -> JoinHandle<F::Output>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        self.handle.spawn(future)
+    }
+
+    /// Run the root future on the caller with this runtime's context.
+    pub fn block_on<F: Future>(&self, future: F) -> F::Output {
+        self.handle.block_on(future)
+    }
+
+    /// Collect a snapshot of scheduler counters.
+    pub fn metrics(&self) -> Metrics {
+        self.handle.metrics()
+    }
+
+    /// Cancel tasks without waiting for active worker threads to finish.
+    /// Idle future destructors still run synchronously on the caller.
+    pub fn shutdown_background(mut self) {
+        self.background = true;
+    }
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        let current = thread::current().id();
+        let background = self.background || self.threads.iter().any(|t| t.thread().id() == current);
+        self.handle.core.close();
+        if !background {
+            for thread in self.threads.drain(..) {
+                let _ = thread.join();
+            }
+        }
+        #[cfg(feature = "tokio")]
+        if let Some(driver) = self.driver.take() {
+            let _ = driver.stop.send(());
+            if !background && driver.thread.thread().id() != current {
+                let _ = driver.thread.join();
+            }
+        }
+    }
+}
+
+/// A submission handle that does not prevent runtime shutdown.
+#[derive(Clone)]
+pub struct Handle {
+    pub(crate) core: Arc<Core>,
+}
+
+impl Handle {
+    /// Get the current runtime handle. Panics outside a runtime context.
+    pub fn current() -> Self {
+        Self::try_current().expect("no current Unslow runtime")
+    }
+
+    /// Get the current handle when called from a worker or `block_on`.
+    pub fn try_current() -> Option<Self> {
+        context::current()
+    }
+
+    /// Submit from any thread. A closed runtime returns a cancelled join.
+    pub fn spawn<F>(&self, future: F) -> JoinHandle<F::Output>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        accepted_or_cancelled(self.core.submit(context::local_worker(&self.core), future))
+    }
+
+    /// Run a possibly borrowed future on this thread. Panics on workers.
+    pub fn block_on<F: Future>(&self, future: F) -> F::Output {
+        assert!(
+            context::worker_id().is_none(),
+            "cannot block_on from an Unslow worker"
+        );
+        context::enter(self, None, || context::block_on(future))
+    }
+
+    /// Collect a snapshot. Each owner is sampled independently.
+    pub fn metrics(&self) -> Metrics {
+        self.core.metrics()
+    }
+}
+
+/// Cumulative counters plus current queue and task gauges. A move is counted
+/// at dequeue on a different physical worker from the enqueue placement.
+#[derive(Clone, Debug, Default)]
+pub struct Metrics {
+    /// Configured CPU budget.
+    pub cpu_budget: usize,
+    /// Physical workers, excluding coordinator and optional driver.
+    pub worker_threads: usize,
+    /// Independently active queues in normal operation.
+    pub owners: usize,
+    /// Current outstanding tasks, including suspended futures.
+    pub live: usize,
+    /// Current queued items.
+    pub queued: usize,
+    /// Workers currently processing a task, including blocked polls.
+    pub in_poll: usize,
+    /// Total accepted tasks.
+    pub spawns: u64,
+    /// Tasks submitted from workers of this runtime.
+    pub nested_spawns: u64,
+    /// Runnable dequeues, including cancellation processing.
+    pub polls: u64,
+    /// Largest observed depth of one queue.
+    pub max_queue: usize,
+    /// Idle-to-active transitions.
+    pub activations: u64,
+    /// Entries into a worker condition wait.
+    pub parks: u64,
+    /// Active coordinator samples.
+    pub coordinator_checks: u64,
+    /// Cross-queue transfers, each of up to 256 tasks.
+    pub batches: u64,
+    /// Whole-queue takeovers by a parked reserve.
+    pub handoffs: u64,
+    /// Items moved due to queue depth.
+    pub overload_moves: u64,
+    /// Items moved due to queue age.
+    pub delay_moves: u64,
+    /// Items rescued from a stalled driver.
+    pub stall_moves: u64,
+}
+
+impl Metrics {
+    /// Total dequeues away from original placement.
+    pub fn moves(&self) -> u64 {
+        self.overload_moves + self.delay_moves + self.stall_moves
+    }
+}
+
+#[cfg(feature = "tokio")]
+struct Driver {
+    handle: tokio::runtime::Handle,
+    stop: tokio::sync::oneshot::Sender<()>,
+    thread: thread::JoinHandle<()>,
+}
+
+#[cfg(feature = "tokio")]
+impl Driver {
+    fn new() -> io::Result<Self> {
+        let (ready, receive) = std::sync::mpsc::sync_channel(1);
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let thread = thread::Builder::new()
+            .name("unslow-io".into())
+            .spawn(move || {
+                match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => {
+                        let _ = ready.send(Ok(rt.handle().clone()));
+                        let _ = rt.block_on(stopped);
+                        rt.shutdown_background();
+                    }
+                    Err(e) => {
+                        let _ = ready.send(Err(e));
+                    }
+                }
+            })?;
+        let handle = receive.recv().map_err(io::Error::other)??;
+        Ok(Self {
+            handle,
+            stop,
+            thread,
+        })
+    }
+}

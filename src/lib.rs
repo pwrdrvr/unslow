@@ -1,0 +1,40 @@
+//! A locality-first executor for `Send` futures. Roots are distributed among
+//! owner queues. Descendants and wakeups return to the same owner unless the
+//! scheduler observes overload, excessive delay, or a stalled poll.
+//!
+//! ```
+//! let rt = unslow::runtime::Builder::new_multi_thread()
+//!     .cpu_budget(2).threads_per_cpu(4).busy_target(25).build()?;
+//! let answer = rt.block_on(async {
+//!     unslow::spawn(async {
+//!         let child = unslow::spawn(async { 21 });
+//!         2 * child.await.unwrap()
+//!     }).await.unwrap()
+//! });
+//! assert_eq!(answer, 42);
+//! # Ok::<(), std::io::Error>(())
+//! ```
+//!
+//! Feature `tokio` supplies a separate I/O and timer driver. Use
+//! `use unslow as tokio;` in the consumer module to route `tokio::spawn` here.
+//! Calls compiled against the original Tokio crate still go to Tokio.
+#![deny(unsafe_op_in_unsafe_fn)]
+#![warn(missing_docs)]
+
+mod context;
+pub mod runtime;
+mod scheduler;
+pub mod task;
+
+pub use context::{block_on, worker_id};
+pub use runtime::{Builder, Handle, Metrics, Runtime};
+pub use task::{JoinError, JoinHandle, spawn, yield_now};
+
+#[cfg(feature = "tokio")]
+pub use tokio::{io, join, net, pin, select, sync, time, try_join};
+
+use std::sync::{Mutex, MutexGuard};
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}

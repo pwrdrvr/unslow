@@ -1,0 +1,177 @@
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use unslow::{Builder, block_on, spawn, worker_id, yield_now};
+
+const LIMIT: Duration = Duration::from_secs(3);
+
+fn builder() -> Builder {
+    let mut b = Builder::new_multi_thread();
+    b.check_interval(Duration::from_micros(200))
+        .cooldown(Duration::from_millis(1))
+        .stall_threshold(Duration::from_micros(600));
+    b
+}
+
+#[test]
+fn a_single_child_escapes_a_blocked_poll_before_release() {
+    for (budget, factor) in [(1, 4), (2, 1)] {
+        let rt = builder()
+            .cpu_budget(budget)
+            .threads_per_cpu(factor)
+            .build()
+            .unwrap();
+        let (release, hold) = mpsc::channel();
+        let (sent, got) = mpsc::channel();
+        let parent = rt.spawn(async move {
+            let from = worker_id().unwrap();
+            let child = spawn(async move {
+                let to = worker_id().unwrap();
+                yield_now().await;
+                assert_eq!(worker_id(), Some(to));
+                let grandchild = spawn(async { worker_id().unwrap() });
+                let grandchild_id = grandchild.await.unwrap();
+                sent.send((from, to, grandchild_id)).unwrap();
+                41
+            });
+            hold.recv_timeout(LIMIT * 2).unwrap();
+            child.await.unwrap() + 1
+        });
+        let ids = got.recv_timeout(LIMIT);
+        let snapshot = rt.metrics();
+        release.send(()).unwrap();
+        let (from, to, grandchild) = ids.expect("child was trapped behind its parent");
+        assert_ne!(from, to);
+        assert_eq!(to, grandchild);
+        assert!(snapshot.stall_moves >= 1, "{snapshot:?}");
+        assert_eq!(snapshot.handoffs, u64::from(factor > 1));
+        assert_eq!(snapshot.batches, u64::from(factor == 1));
+        assert_eq!(block_on(parent).unwrap(), 42);
+        if factor > 1 {
+            assert_eq!(
+                block_on(rt.spawn(async { worker_id().unwrap() })).unwrap(),
+                to
+            );
+        }
+    }
+}
+
+#[test]
+fn externally_woken_task_escapes_a_different_blocked_poll() {
+    let rt = builder().cpu_budget(1).threads_per_cpu(2).build().unwrap();
+    let (captured, got_waker) = mpsc::channel();
+    let (done, got_done) = mpsc::channel();
+    let mut first = true;
+    let task = rt.spawn(std::future::poll_fn(move |cx| {
+        if std::mem::take(&mut first) {
+            captured.send(cx.waker().clone()).unwrap();
+            std::task::Poll::Pending
+        } else {
+            done.send(worker_id().unwrap()).unwrap();
+            std::task::Poll::Ready(())
+        }
+    }));
+    let waker = got_waker.recv_timeout(LIMIT).unwrap();
+    let (entered, got_entered) = mpsc::channel();
+    let (release, hold) = mpsc::channel();
+    let blocker = rt.spawn(async move {
+        entered.send(worker_id().unwrap()).unwrap();
+        hold.recv_timeout(LIMIT * 2).unwrap();
+    });
+    let original = got_entered.recv_timeout(LIMIT).unwrap();
+    waker.wake();
+    let other = got_done.recv_timeout(LIMIT);
+    release.send(()).unwrap();
+    assert_ne!(other.unwrap(), original);
+    block_on(blocker).unwrap();
+    block_on(task).unwrap();
+    assert_eq!(rt.metrics().stall_moves, 1);
+}
+
+#[test]
+fn no_progress_is_promised_if_every_worker_is_blocked() {
+    let rt = builder().worker_threads(1).build().unwrap();
+    let (sent, got) = mpsc::channel();
+    let (release, hold) = mpsc::channel();
+    let parent = rt.spawn(async move {
+        let child = spawn(async { 42 });
+        sent.send(child).unwrap();
+        hold.recv_timeout(LIMIT).unwrap();
+    });
+    let child = got.recv_timeout(LIMIT).unwrap();
+    assert!(!child.is_finished());
+    assert_eq!(rt.metrics().queued, 1);
+    release.send(()).unwrap();
+    assert_eq!(block_on(child).unwrap(), 42);
+    block_on(parent).unwrap();
+    assert_eq!(rt.metrics().moves(), 0);
+}
+
+#[test]
+fn pressure_and_age_split_a_batch_without_a_stall() {
+    for depth_only in [true, false] {
+        let rt = builder()
+            .worker_threads(2)
+            .stall_threshold(LIMIT)
+            .overload_threshold(if depth_only { 8 } else { 1000 })
+            .queue_delay(if depth_only {
+                LIMIT
+            } else {
+                Duration::from_micros(500)
+            })
+            .cooldown(LIMIT)
+            .build()
+            .unwrap();
+        let (release, hold) = mpsc::channel();
+        let (sent, got) = mpsc::channel();
+        let parent = rt.spawn(async move {
+            let origin = worker_id().unwrap();
+            let mut joins = Vec::new();
+            for i in 0..64 {
+                let sent = sent.clone();
+                joins.push(spawn(async move {
+                    if worker_id() != Some(origin) {
+                        sent.send(i).unwrap();
+                    }
+                    i
+                }));
+            }
+            hold.recv_timeout(LIMIT * 2).unwrap();
+            let mut sum = 0;
+            for join in joins {
+                sum += join.await.unwrap();
+            }
+            sum
+        });
+        let moved = got.recv_timeout(LIMIT);
+        release.send(()).unwrap();
+        assert!(moved.is_ok(), "no progress on spare owner");
+        assert_eq!(block_on(parent).unwrap(), (0..64).sum::<usize>());
+        let m = rt.metrics();
+        assert_eq!(m.batches, 1, "cooldown should prevent a second transfer");
+        assert_eq!(m.stall_moves, 0);
+        assert!(m.moves() >= 1 && m.moves() <= 32);
+        assert_eq!(m.overload_moves > 0, depth_only);
+        assert_eq!(m.delay_moves > 0, !depth_only);
+    }
+}
+
+#[test]
+fn idle_workers_and_coordinator_stay_parked() {
+    let rt = builder().cpu_budget(2).threads_per_cpu(4).build().unwrap();
+    assert_eq!(rt.block_on(rt.spawn(async { 23 })).unwrap(), 23);
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        let m = rt.metrics();
+        if m.parks >= 8 && m.in_poll == 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let before = rt.metrics();
+    std::thread::sleep(Duration::from_millis(25));
+    let after = rt.metrics();
+    assert_eq!(after.coordinator_checks, before.coordinator_checks);
+    assert_eq!(after.polls, before.polls);
+    assert_eq!(after.moves(), 0);
+}

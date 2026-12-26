@@ -1,0 +1,28 @@
+[package]
+name = "unslow"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A locality-first async executor with parked workers and measured load transfers"
+publish = false
+
+[features]
+default = []
+tokio = ["dep:tokio"]
+
+[dependencies]
+tokio = { version = "1.55", optional = true, features = ["rt", "sync", "time", "net", "io-util", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1.55", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros"] }
+libc = "0.2"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+codegen-units = 1
+
+[[example]]
+name = "loopback"
+required-features = ["tokio"]
