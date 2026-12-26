@@ -147,11 +147,11 @@ async fn serve(
     let relay = if kind == "relay" {
         let (tx, mut rx) = mpsc::channel::<u64>(1);
         let (back, replies) = mpsc::channel(1);
-        tokio::spawn(async move {
+        drop(tokio::spawn(async move {
             while let Some(value) = rx.recv().await {
                 back.send(value + 1).await.unwrap();
             }
-        });
+        }));
         Some((tx, replies))
     } else {
         None
@@ -315,11 +315,11 @@ async fn client(
     let case = case.strip_prefix("bounded-").unwrap_or(case);
     let downstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = downstream.local_addr().unwrap().port();
-    tokio::spawn(async move {
+    drop(tokio::spawn(async move {
         loop {
             let (mut s, _) = downstream.accept().await.unwrap();
             s.set_nodelay(true).unwrap();
-            tokio::spawn(async move {
+            drop(tokio::spawn(async move {
                 let mut request = [0; GET.len()];
                 for _ in 0..=per_lane {
                     if !next_request(&mut s, &mut request, bounded).await {
@@ -329,9 +329,9 @@ async fn client(
                     tokio::time::sleep(Duration::from_millis(10)).await;
                     s.write_all(OK).await.unwrap();
                 }
-            });
+            }));
         }
-    });
+    }));
     let mut child = Server(
         Command::new(binary)
             .arg("server")
