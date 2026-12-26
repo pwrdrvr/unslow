@@ -19,6 +19,8 @@ pub(crate) struct Core {
     pub driver: Option<tokio::runtime::Handle>,
 }
 
+// Prevent adjacent owners sharing a cache line with another Arc's header.
+#[repr(align(128))]
 pub(crate) struct Lane {
     pub id: usize,
     stride: usize,
@@ -91,6 +93,28 @@ struct Ready {
 }
 
 #[derive(Default)]
+struct Burst {
+    poll: u64,
+    peak: usize,
+    sent: usize,
+    chunk: usize,
+}
+
+impl Burst {
+    fn observe(&mut self, poll: u64, depth: usize, owners: usize) -> usize {
+        if self.poll != poll {
+            // Use the last wide burst as a hint, never as evidence of
+            // pressure. A misprediction only delays the next offer.
+            self.chunk = (self.peak / owners / 32).clamp(2, 8) * 32;
+            self.sent = 0;
+            self.poll = poll;
+        }
+        self.peak = depth + self.sent;
+        self.chunk
+    }
+}
+
+#[derive(Default)]
 struct Queue {
     live: Registry,
     batch: Vec<Job>,
@@ -106,6 +130,8 @@ struct Queue {
     epoch: u64,
     epoch_start: Option<Instant>,
     last_move: Option<Instant>,
+    received: bool,
+    burst: Burst,
     stats: Metrics,
 }
 
@@ -173,25 +199,60 @@ impl Queue {
     }
 }
 
-// Accessed only on idle <-> active transitions. The coordinator sleeps
-// indefinitely when the entire pool is idle. Workers have no timeout at all.
-#[derive(Default)]
+// Indexed stack of idle owners. Only idle <-> active transitions edit it.
+// A sender reads a hint, then rechecks idleness under the destination lock.
+struct Idle {
+    owners: Vec<usize>,
+    position: Vec<usize>,
+}
+
+impl Idle {
+    fn all(&self) -> bool {
+        self.owners.len() == self.position.len()
+    }
+}
+
+// The coordinator sleeps indefinitely when the entire pool is idle.
+// Workers have no timeout at all.
 struct Watch {
-    active: Mutex<usize>,
+    idle: Mutex<Idle>,
+    available: AtomicUsize,
     signal: Condvar,
     checks: AtomicU64,
 }
 
 impl Watch {
-    fn activate(&self) {
-        let mut active = lock(&self.active);
-        *active += 1;
-        if *active == 1 {
+    fn new(owners: usize) -> Self {
+        Self {
+            idle: Mutex::new(Idle {
+                owners: (0..owners).collect(),
+                position: (0..owners).collect(),
+            }),
+            available: AtomicUsize::new(owners - 1),
+            signal: Condvar::new(),
+            checks: AtomicU64::new(0),
+        }
+    }
+    fn activate(&self, id: usize) {
+        let mut idle = lock(&self.idle);
+        let first = idle.all();
+        let i = idle.position[id];
+        debug_assert_eq!(idle.owners[i], id);
+        idle.owners.swap_remove(i);
+        if let Some(&other) = idle.owners.get(i) {
+            idle.position[other] = i;
+        }
+        self.available
+            .store(idle.owners.last().copied().unwrap_or(usize::MAX), Relaxed);
+        if first {
             self.signal.notify_one();
         }
     }
-    fn idle(&self) {
-        *lock(&self.active) -= 1;
+    fn idle(&self, id: usize) {
+        let mut idle = lock(&self.idle);
+        idle.position[id] = idle.owners.len();
+        idle.owners.push(id);
+        self.available.store(id, Relaxed);
     }
 }
 
@@ -263,7 +324,7 @@ impl Lane {
     fn start(&self, q: &mut Queue) {
         if !q.active {
             q.active = true;
-            self.watch.activate();
+            self.watch.activate(self.id);
             self.signals[q.driver].notify_one();
             q.stats.activations += 1;
         }
@@ -348,7 +409,7 @@ impl Lane {
                 }
                 if q.active {
                     q.active = false;
-                    self.watch.idle();
+                    self.watch.idle(self.id);
                 }
             }
             q.stats.parks += 1;
@@ -364,7 +425,7 @@ impl Core {
         config: Config,
         #[cfg(feature = "tokio")] driver: Option<tokio::runtime::Handle>,
     ) -> Arc<Self> {
-        let watch = Arc::new(Watch::default());
+        let watch = Arc::new(Watch::new(config.owners));
         Arc::new_cyclic(|core| {
             let lanes = (0..config.owners)
                 .map(|id| {
@@ -435,7 +496,45 @@ impl Core {
         q.stats.spawns += 1;
         q.stats.nested_spawns += 1;
         lane.start(&mut q);
+        // A single poll can generate a whole burst between coordinator
+        // samples. Check a single advertised idle owner at coarse watermarks.
+        if self.config.owners > 1
+            && q.depth() >= 128
+            && q.depth().is_multiple_of(32)
+            && q.depth() >= self.config.overload
+            && worker == placed
+        {
+            self.offer(&mut q);
+        }
         Ok(join)
+    }
+
+    #[cold]
+    fn offer(&self, src: &mut Queue) {
+        let depth = src.depth();
+        let chunk = src.burst.observe(src.stats.polls, depth, self.lanes.len());
+        if depth < chunk + 64 {
+            return;
+        }
+        let Some(target) = self.lanes.get(self.watch.available.load(Relaxed)) else {
+            return;
+        };
+        let Ok(mut dst) = target.queue.try_lock() else {
+            return;
+        };
+        if dst.closed || dst.active || target.pending.load(Acquire) {
+            return;
+        }
+        let now = Instant::now();
+        // A sustained producer can export fresh work repeatedly. No owner
+        // may reverse direction during its lease, even if it falls idle.
+        if (src.received && src.leased(now, self.config.cooldown))
+            || (!dst.received && dst.leased(now, self.config.cooldown))
+        {
+            return;
+        }
+        Balancer::send(src, target, &mut dst, Reason::Overload, chunk, now);
+        src.burst.sent += chunk;
     }
 
     pub fn work(&self, worker: usize) {
@@ -481,7 +580,7 @@ impl Core {
         }
         {
             // Pair with the wait predicate to avoid a shutdown lost wake.
-            let _guard = lock(&self.watch.active);
+            let _guard = lock(&self.watch.idle);
             self.watch.signal.notify_one();
         }
         // First detach every queue. A destructor may wake tasks on another
@@ -596,6 +695,7 @@ impl Balancer {
                     // reserve. The old poll cannot be interrupted or migrated.
                     q.driver = slot;
                     q.last_move = Some(now);
+                    q.received = true;
                     q.stats.handoffs += 1;
                     lane.signals[slot].notify_one();
                 } else if q.depth() > 0 {
@@ -693,6 +793,17 @@ impl Balancer {
             dst.stats.handoffs += 1;
             target.signals[slot].notify_one();
         }
+        Self::send(&mut src, target, &mut dst, reason, count, now);
+    }
+
+    fn send(
+        src: &mut Queue,
+        target: &Lane,
+        dst: &mut Queue,
+        reason: Reason,
+        count: usize,
+        now: Instant,
+    ) {
         // Bound time spent holding both locks, even on extreme fanout.
         for _ in 0..count.min(256) {
             // The blocked driver cannot service its hot slot. Include its
@@ -706,36 +817,38 @@ impl Balancer {
             dst.push(item, false);
         }
         src.last_move = Some(now);
+        src.received = false;
         dst.last_move = Some(now);
+        dst.received = true;
         src.stats.batches += 1;
-        target.start(&mut dst);
+        target.start(dst);
     }
 }
 
 impl Core {
     pub fn coordinate(&self) {
         let mut balancer = Balancer::new(self.lanes.len());
-        let mut active = lock(&self.watch.active);
+        let mut idle = lock(&self.watch.idle);
         while !self.stopping.load(Acquire) {
-            if *active == 0 {
-                active = self
+            if idle.all() {
+                idle = self
                     .watch
                     .signal
-                    .wait(active)
+                    .wait(idle)
                     .unwrap_or_else(|e| e.into_inner());
                 continue;
             }
             let (guard, timeout) = self
                 .watch
                 .signal
-                .wait_timeout(active, self.config.interval)
+                .wait_timeout(idle, self.config.interval)
                 .unwrap_or_else(|e| e.into_inner());
-            active = guard;
-            if timeout.timed_out() && *active != 0 && !self.stopping.load(Acquire) {
-                drop(active);
+            idle = guard;
+            if timeout.timed_out() && !idle.all() && !self.stopping.load(Acquire) {
+                drop(idle);
                 self.watch.checks.fetch_add(1, Relaxed);
                 balancer.check(self, Instant::now());
-                active = lock(&self.watch.active);
+                idle = lock(&self.watch.idle);
             }
         }
     }

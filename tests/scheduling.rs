@@ -271,3 +271,49 @@ fn blocked_driver_publishes_again_with_a_partial_batch_outstanding() {
     assert_eq!(m.stall_moves, N as u64);
     assert_eq!((m.live, m.queued), (0, 0));
 }
+
+#[test]
+fn sustained_overload_reaches_advertised_idle_owners_before_the_next_sample() {
+    let rt = builder()
+        .worker_threads(4)
+        .check_interval(LIMIT * 3)
+        .cooldown(LIMIT)
+        .build()
+        .unwrap();
+    let deadline = Instant::now() + LIMIT;
+    while rt.metrics().parks < 4 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let (release, hold) = mpsc::channel();
+    let (send, recv) = mpsc::channel();
+    let parent = rt.spawn(async move {
+        let origin = worker_id().unwrap();
+        let mut children = Vec::new();
+        for _ in 0..512 {
+            let send = send.clone();
+            children.push(spawn(async move {
+                if worker_id() != Some(origin) {
+                    send.send(()).unwrap();
+                }
+            }));
+        }
+        hold.recv_timeout(LIMIT * 2).unwrap();
+        for child in children {
+            child.await.unwrap();
+        }
+    });
+    // Even one long producer poll should be able to share multiple batches.
+    for _ in 0..128 {
+        recv.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+    }
+    release.send(()).unwrap();
+    block_on(parent).unwrap();
+    let stats = rt.metrics();
+    assert_eq!(stats.coordinator_checks, 0);
+    assert!(stats.batches >= 2);
+    assert_eq!(stats.overload_moves, stats.batches * 64);
+    assert_eq!(stats.stall_moves + stats.delay_moves, 0);
+    assert_eq!(stats.spawns, 513);
+}

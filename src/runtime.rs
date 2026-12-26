@@ -114,7 +114,9 @@ impl Builder {
         self
     }
 
-    /// Minimum time between transfers involving the same owner.
+    /// Minimum time before reversing a transfer or rebalancing a moved
+    /// queue. A wide burst can still send multiple batches to idle owners
+    /// in the same direction while its lease is active.
     pub fn cooldown(&mut self, duration: Duration) -> &mut Self {
         self.cooldown = duration;
         self
