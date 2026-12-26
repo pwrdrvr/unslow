@@ -386,6 +386,12 @@ pub struct Metrics {
 }
 
 impl Metrics {
+    /// Number of scheduler worker threads, including parked reserves.
+    /// Excludes the coordinator, I/O driver and blocking pool.
+    pub fn num_workers(&self) -> usize {
+        self.worker_threads
+    }
+
     /// Total dequeues away from original placement.
     pub fn moves(&self) -> u64 {
         self.overload_moves + self.delay_moves + self.stall_moves

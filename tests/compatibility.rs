@@ -7,6 +7,19 @@ mod stock {
 mod local {
     use unslow as tokio;
     include!("../examples/shared/round_trip.rs");
+
+    #[test]
+    fn num_workers_includes_reserves_but_excludes_the_driver() {
+        let workers = 4;
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
+            .cpu_budget(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        assert_eq!(rt.metrics().num_workers(), workers);
+        assert_eq!(rt.metrics().owners, 1);
+    }
 }
 
 #[test]
