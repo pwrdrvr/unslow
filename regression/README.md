@@ -1,6 +1,7 @@
 # Scheduler regression lab
 
-Start with [the workload map and prior failures](SOURCES.md).
+See [measured improvements and regressions](studies/README.md) and
+[the workload map and prior failures](SOURCES.md).
 The question for every row is how much process CPU it takes to deliver
 the same useful result, how long the caller waits, and who pays when one
 operation runs long. Keep the individual rows, especially the regressions.
