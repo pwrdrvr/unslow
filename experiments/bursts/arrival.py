@@ -120,6 +120,23 @@ def summary(path, selected):
                   if arm != "tokio" else "—")
         print(f"| {arm} | {len(rows)} | {med('cpu_ns_job'):.0f} | {med('jobs_sec')/1e3:.1f} | "
               f"{med('p99_ns')/1e3:.1f} | {med('p999_ns')/1e3:.1f} | {len(slow)} | {excess} |")
+    p99 = {k: [int(r["p99_ns"]) for r in groups[k]] for k in run.ARMS}
+    print("\n### Sensitivity to the cutoff\n")
+    print("Count of processes whose own p99 was strictly above the given cutoff.\n")
+    print("| Cutoff µs | Before | After | Tokio |")
+    print("| ---: | ---: | ---: | ---: |")
+    for cutoff in (450, 500, 1000, 1500, 2000):
+        cells = [str(sum(t > cutoff * 1000 for t in p99[k])) for k in run.ARMS]
+        print(f"| {cutoff} | " + " | ".join(cells) + " |")
+    pairs = list(zip(p99["before"], p99["after"]))
+    changes = [sum((b > 1_000_000, a > 1_000_000) == pattern for b, a in pairs)
+               for pattern in ((True, False), (False, True), (True, True), (False, False))]
+    print("\nAt 1 ms the threshold was exceeded in {} triples only before, {} only "
+          "after, {} in both and {} in neither Unslow run.".format(*changes))
+    for k in ("before", "tokio"):
+        wins = sum(a < b for a, b in zip(p99["after"], p99[k]))
+        opponent = "the prior release" if k == "before" else "Tokio"
+        print(f"The later release had lower p99 than {opponent} in {wins}/{REPETITIONS} triples.")
 
 
 if __name__ == "__main__":

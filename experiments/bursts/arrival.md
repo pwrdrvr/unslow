@@ -212,3 +212,19 @@ A loss takes precedence when process CPU rises over 5%, throughput drops over 5%
 | before | 300 | 20428 | 326.6 | 466.6 | 469.6 | 39 | 18 |
 | after | 300 | 20398 | 328.6 | 457.2 | 462.4 | 17 | 5 |
 | tokio | 300 | 20235 | 333.2 | 394.1 | 399.4 | 49 | — |
+
+### Sensitivity to the cutoff
+
+Count of processes whose own p99 was strictly above the given cutoff.
+
+| Cutoff µs | Before | After | Tokio |
+| ---: | ---: | ---: | ---: |
+| 450 | 193 | 175 | 95 |
+| 500 | 95 | 82 | 84 |
+| 1000 | 39 | 17 | 49 |
+| 1500 | 29 | 8 | 29 |
+| 2000 | 9 | 4 | 7 |
+
+At 1 ms the threshold was exceeded in 34 triples only before, 12 only after, 5 in both and 249 in neither Unslow run.
+The later release had lower p99 than the prior release in 156/300 triples.
+The later release had lower p99 than Tokio in 117/300 triples.

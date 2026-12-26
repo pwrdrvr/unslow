@@ -61,6 +61,14 @@ After the change it was five of 17. This aggregate can miss a large
 transfer if another batch moved only one task. The timing runs do not
 record individual queue decisions.
 
+The conclusion depends on the threshold. At 450 µs the exceedance counts
+were 193 / 175 / 95, and at 1.5 ms they were 29 / 8 / 29. The later build
+had lower p99 than the prior one in 156 of 300 triples and lower than
+stock in 117. The [sensitivity table](arrival.md#sensitivity-to-the-cutoff)
+shows where the direction changes. At 1 ms there were 34 triples with
+a long wait only in the prior Unslow run, 12 only in the later one,
+five in both and 249 in neither.
+
 The timing and diagnostic runs were separate. The timing binaries have
 no diagnostic logging. The extra triples used all six arm orders 50 times
 in sequence. Host steal was 220 of 68,728 ticks (0.32%) summed over
