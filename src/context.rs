@@ -26,6 +26,7 @@ struct Current {
 #[derive(Clone)]
 enum Physical {
     External,
+    Caller,
     Worker(Arc<Core>, usize),
     #[cfg(feature = "tokio")]
     Driver,
@@ -67,8 +68,9 @@ fn inspect<T>(f: impl FnOnce(&Current) -> T) -> Option<T> {
         .flatten()
 }
 
-/// Physical worker of the currently entered runtime, or `None` when this
-/// thread is not one of its workers. IDs are zero-based and runtime-local.
+/// Worker of the currently entered runtime. IDs are zero-based and
+/// runtime-local. A current-thread runtime reports `Some(0)` while polling a
+/// spawned task. Root futures and external threads see `None`.
 pub fn worker_id() -> Option<usize> {
     inspect(|c| c.worker).flatten()
 }
@@ -116,6 +118,7 @@ impl Drop for EnterGuard<'_> {
 
 pub(crate) enum Scope {
     Worker(usize),
+    Caller,
     #[cfg(feature = "tokio")]
     Driver,
     BlockOn,
@@ -129,6 +132,7 @@ pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
         let depth = slot.as_ref().map_or(1, |c| c.depth + 1);
         let physical = match scope {
             Scope::Worker(id) => Physical::Worker(handle.core.clone(), id),
+            Scope::Caller => Physical::Caller,
             #[cfg(feature = "tokio")]
             Scope::Driver => Physical::Driver,
             _ => slot
@@ -201,14 +205,18 @@ impl Wake for Notify {
     }
 }
 
-/// Run a possibly borrowed, non-`Send` future on the calling thread, without
-/// installing a runtime. Use `Runtime::block_on` for a spawn and driver context.
-/// Panics if called on an Unslow worker or its dedicated Tokio driver.
-pub fn block_on<F: Future>(future: F) -> F::Output {
+pub(crate) fn assert_can_block() {
     assert!(
         inspect(|c| matches!(c.physical, Physical::External)).unwrap_or(true),
-        "cannot block_on from an Unslow worker or driver"
+        "cannot block_on from an Unslow worker or driver or current-thread root"
     );
+}
+
+/// Run a possibly borrowed, non-`Send` future on the calling thread, without
+/// installing a runtime. Use `Runtime::block_on` for a spawn and driver context.
+/// Panics inside a current-thread runtime, on a worker or on a Tokio driver.
+pub fn block_on<F: Future>(future: F) -> F::Output {
+    assert_can_block();
     let notify = Arc::new(Notify {
         thread: thread::current(),
         ready: AtomicBool::new(false),

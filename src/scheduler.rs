@@ -1,4 +1,5 @@
 mod burst;
+pub(crate) mod current_thread;
 #[cfg(feature = "tokio")]
 mod io_batch;
 #[cfg(feature = "tokio")]
@@ -132,6 +133,9 @@ struct Queue {
     // The driver changes this flag on every turn. Keep it on this owner's
     // cache lines, away from other small allocations shared across lanes.
     driver_polling: bool,
+    // Only current-thread runtimes can have multiple block_on callers
+    // waiting on the same condition variable.
+    caller_driving: bool,
     superseded: Vec<bool>,
     active: bool,
     closed: bool,
@@ -364,7 +368,11 @@ impl Lane {
             if self.monitored() {
                 self.watch.activate(self.id);
             }
-            self.signals[q.driver].notify_one();
+            if q.caller_driving {
+                self.signals[0].notify_all();
+            } else {
+                self.signals[q.driver].notify_one();
+            }
             q.stats.activations += 1;
         }
     }
@@ -527,7 +535,8 @@ impl Core {
         Arc::new_cyclic(|core| {
             let lanes = (0..config.owners)
                 .map(|id| {
-                    let width = (config.workers - id).div_ceil(config.owners);
+                    // Caller-driven lanes also need a signal for slot zero.
+                    let width = (config.workers - id).div_ceil(config.owners).max(1);
                     Arc::new(Lane {
                         id,
                         stride: config.owners,

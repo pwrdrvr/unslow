@@ -34,6 +34,7 @@ struct Drivers {
 /// one owner per CPU, and three parked reserves per owner.
 #[derive(Debug, Clone)]
 pub struct Builder {
+    current_thread: bool,
     budget: Option<usize>,
     workers: Option<usize>,
     multiplier: usize,
@@ -56,9 +57,30 @@ impl Default for Builder {
 }
 
 impl Builder {
+    /// Run Unslow tasks on callers of [`Runtime::block_on`].
+    ///
+    /// No worker or coordinator threads are started. Pool sizing settings
+    /// have no effect. Between calls, spawned tasks stay queued or suspended.
+    /// Optional Tokio I/O and timers still use their separate driver thread.
+    ///
+    /// ```
+    /// let rt = unslow::Builder::new_current_thread().build()?;
+    /// let caller = std::thread::current().id();
+    /// let task = rt.spawn(async { std::thread::current().id() });
+    /// assert_eq!(rt.block_on(task).unwrap(), caller);
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn new_current_thread() -> Self {
+        Self {
+            current_thread: true,
+            ..Self::new_multi_thread()
+        }
+    }
+
     /// Create a builder without an I/O driver.
     pub fn new_multi_thread() -> Self {
         Self {
+            current_thread: false,
             budget: None,
             workers: None,
             multiplier: 4,
@@ -174,16 +196,21 @@ impl Builder {
     }
 
     fn config(&self) -> io::Result<Config> {
-        let cpu_budget = self.budget.or(self.workers).unwrap_or_else(|| {
-            thread::available_parallelism()
-                .map(usize::from)
-                .unwrap_or(1)
-        });
-        let workers = self
-            .workers
-            .or_else(|| cpu_budget.checked_mul(self.multiplier))
-            .ok_or_else(|| io::Error::other("worker count overflow"))?;
-        if workers == 0
+        let (cpu_budget, workers) = if self.current_thread {
+            (1, 0)
+        } else {
+            let budget = self.budget.or(self.workers).unwrap_or_else(|| {
+                thread::available_parallelism()
+                    .map(usize::from)
+                    .unwrap_or(1)
+            });
+            let workers = self
+                .workers
+                .or_else(|| budget.checked_mul(self.multiplier))
+                .ok_or_else(|| io::Error::other("worker count overflow"))?;
+            (budget, workers)
+        };
+        if (!self.current_thread && workers == 0)
             || cpu_budget == 0
             || workers > 4096
             || !matches!(self.busy, None | Some(1..=100))
@@ -198,7 +225,11 @@ impl Builder {
                 "require 1..=4096 workers, a positive budget, 1..=100% busy target, positive durations and overload depth >= 2",
             ));
         }
-        let owners = cpu_budget.min((workers * self.busy.unwrap_or(100)).div_ceil(100));
+        let owners = if self.current_thread {
+            1
+        } else {
+            cpu_budget.min((workers * self.busy.unwrap_or(100)).div_ceil(100))
+        };
         Ok(Config {
             cpu_budget,
             workers,
@@ -305,8 +336,17 @@ impl Runtime {
     }
 
     /// Run the root future on the caller with this runtime's context.
+    ///
+    /// On a current-thread runtime each caller polls its own root. One
+    /// caller at a time drives spawned tasks as logical worker zero. Another
+    /// caller can take over when it returns or unwinds. A blocking poll
+    /// prevents other spawned tasks from making progress.
     pub fn block_on<F: Future>(&self, future: F) -> F::Output {
-        self.handle.block_on(future)
+        if self.handle.core.config.workers == 0 {
+            crate::scheduler::current_thread::block_on(&self.handle, future)
+        } else {
+            self.handle.block_on(future)
+        }
     }
 
     /// Collect a snapshot of scheduler counters.
@@ -404,7 +444,13 @@ impl Handle {
         accepted_or_cancelled(self.core.submit(context::local_worker(&self.core), future))
     }
 
-    /// Run a possibly borrowed future on this thread. Panics on workers and drivers.
+    /// Run a possibly borrowed future on this thread. Panics on workers,
+    /// drivers and inside a current-thread [`Runtime::block_on`].
+    ///
+    /// This drives only the supplied future. On a current-thread runtime
+    /// waiting for a spawned task needs a concurrent [`Runtime::block_on`].
+    /// Unlike Tokio's current-thread runtime, enabled I/O and timers can
+    /// progress independently on the dedicated driver.
     pub fn block_on<F: Future>(&self, future: F) -> F::Output {
         let _guard = context::guard(self, Scope::BlockOn);
         context::block_on(future)
