@@ -128,6 +128,11 @@ def baseline(suite, arm, basis):
 
 def summarize(header, data, basis="combined"):
     groups = cells(data)
+    machine = defaultdict(list)
+    for bundle in data:
+        if "machine_cpu" in bundle:
+            j = bundle["job"]
+            machine[j["suite"], j["case"], j["workers"]].append(bundle["machine_cpu"])
     for (suite, case, n, arm), trials in sorted(groups.items()):
         base = baseline(suite, arm, basis)
         control = groups.get((suite, case, n, base))
@@ -137,6 +142,13 @@ def summarize(header, data, basis="combined"):
                     blocks=len(raw), smoke=header["plan"]["smoke"], rounds=raw[0]["rounds"],
                     ops=median(r["ops"] for r in raw), min_samples=min(
                         (r.get("primary") or {}).get("count", 0) for r in raw))
+        windows = machine[suite, case, n]
+        if windows:
+            # Each observation covers every arm, including process startup.
+            item["machine_windows"] = len(windows)
+            item["machine_steal_pct"] = (100 * sum(w["steal"] for w in windows)
+                                         / sum(w["ticks"] for w in windows))
+            item["max_window_steal_pct"] = max(100 * w["steal"] / w["ticks"] for w in windows)
         item["gates"] = ["cpu", "wall"]
         item["thin_tail"] = False
         for key, prefix in (("primary", ""), ("secondary", "second_")):
@@ -182,7 +194,7 @@ def main():
     rows = list(summarize(*read(args.path), basis=args.basis))
     if args.compact:
         keys = ("suite case workers arm base blocks ops cpu wall p99 second_p99 kernel "
-                "switches mach_calls cpu_delta wall_delta p99_delta drops speedup verdict").split()
+                "switches mach_calls cpu_delta wall_delta p99_delta drops speedup machine_steal_pct verdict").split()
     else:
         keys = list(dict.fromkeys(k for row in rows for k in row))
     writer = csv.DictWriter(sys.stdout, fieldnames=keys, extrasaction="ignore", lineterminator="\n")

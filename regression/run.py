@@ -109,6 +109,29 @@ def host():
     return meta
 
 
+def cpu_snapshot(path=Path("/proc/stat")):
+    """Linux aggregate CPU ticks, including steal. Guest fields overlap user time."""
+    if sys.platform != "linux":
+        return None
+    try:
+        with path.open() as f:
+            fields = f.readline().split()
+        if len(fields) >= 9 and fields[0] == "cpu":
+            return tuple(map(int, fields[1:9]))
+    except (ValueError, OSError):
+        pass
+    return None
+
+
+def cpu_interval(start, end):
+    if start is None or end is None:
+        return None
+    delta = [b - a for a, b in zip(start, end)]
+    if min(delta) < 0 or not sum(delta):
+        return None
+    return dict(ticks=sum(delta), steal=delta[-1])
+
+
 def plan(spec):
     known = [f"{s}/{c}" for s, cases in SUITES.items() for c in cases]
     for pattern in spec["select"]:
@@ -231,6 +254,11 @@ def key_for(job, arm):
 
 def validate(bundle, job):
     require(bundle["job"] == job, "unpaired or out-of-order bundle")
+    if "machine_cpu" in bundle:
+        counters = bundle["machine_cpu"]
+        require(type(counters["ticks"]) is int and type(counters["steal"]) is int
+                and counters["ticks"] > 0 and 0 <= counters["steal"] <= counters["ticks"],
+                "invalid machine CPU ticks")
     rows = bundle["rows"]
     require(len(rows) == len(job["arms"]), "incomplete block")
     for row, arm in zip(rows, job["arms"]):
@@ -323,8 +351,12 @@ def main():
             print(json.dumps(header, separators=(",", ":")), file=f, flush=True)
         for i, job in enumerate(jobs[pos:], pos + 1):
             print(f"{i}/{len(jobs)} {job}", file=sys.stderr, flush=True)
+            before = cpu_snapshot()
             bundle = dict(job=job, started_ns=time.time_ns(),
                           rows=[trial(job, arm) for arm in job["arms"]])
+            interval = cpu_interval(before, cpu_snapshot())
+            if interval:
+                bundle["machine_cpu"] = interval
             validate(bundle, job)
             require(stamps() == initial, "binary changed")
             print(json.dumps(bundle, separators=(",", ":")), file=f, flush=True)

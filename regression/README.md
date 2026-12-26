@@ -131,3 +131,16 @@ comparison. There is no OS quota or affinity claim.
   compares against Tokio with the same CPU placement. This distinction
   identifies which change helped. A different admission policy can change
   actual work on early exit, cancellation and background-load tests.
+
+### Linux guest contention
+
+The runner samples the [aggregate CPU line in /proc/stat](https://man7.org/linux/man-pages/man5/proc_stat.5.html)
+around each complete group. When available, `machine_steal_pct` is stolen
+ticks divided by total ticks across those windows, expressed as a percentage.
+The first eight counters include steal. The two guest fields overlap other
+counters and are excluded. The full report includes `machine_windows` and
+`max_window_steal_pct`. A short window may have no usable ticks. Missing
+data means unknown. These machine-wide observations include all variants
+and child startup, cover CPUs outside a process's affinity mask, and cannot
+be charged to any one arm. They never adjust times or exclude results.
+Repeat a noisy run on a quiet guest before attributing a difference.

@@ -31,6 +31,34 @@ def fixture():
 
 
 class TestLab(unittest.TestCase):
+    def test_linux_steal_covers_the_bundle_and_excludes_guest_fields(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sys, "platform", "linux"):
+            p = Path(tmp) / "stat"
+            self.assertIsNone(run.cpu_snapshot(p))
+            p.write_text("cpu  100 5 10 500 3 0 2 7 60 1\ncpu0 99 4 9 0 0 0 0 0\n")
+            start = run.cpu_snapshot(p)
+            p.write_text("cpu  110 5 20 520 3 0 2 17 65 2\n")
+            end = run.cpu_snapshot(p)
+            self.assertEqual(run.cpu_interval(start, end), {"ticks": 50, "steal": 10})
+            self.assertIsNone(run.cpu_interval(end, start))
+            self.assertIsNone(run.cpu_interval(start, start))
+            self.assertIsNone(run.cpu_interval(start, None))
+        header, data = fixture()
+        legacy = list(report.summarize(header, data))
+        self.assertNotIn("machine_steal_pct", legacy[0])
+        data[0]["machine_cpu"] = {"ticks": 50, "steal": 10}
+        data[2]["machine_cpu"] = {"ticks": 150, "steal": 0}
+        for result, old in zip(report.summarize(header, data), legacy):
+            self.assertEqual(result["machine_windows"], 2)
+            self.assertEqual(result["machine_steal_pct"], 5)
+            self.assertEqual(result["max_window_steal_pct"], 20)
+            self.assertEqual(result["verdict"], old["verdict"])
+        data[0]["machine_cpu"]["steal"] = 51
+        with self.assertRaisesRegex(ValueError, "invalid machine"):
+            run.validate(data[0], data[0]["job"])
+
     def test_documented_commands_parse(self):
         root = Path(__file__).parent
         doc = (root / "README.md").read_text().replace(chr(92) + "\n", " ")
