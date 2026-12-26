@@ -48,7 +48,7 @@ impl CpuLanes {
             Placement::Shared => threads,
             Placement::Home { width } | Placement::Spare { width } => width,
         };
-        assert!(threads > 0 && width > 0 && threads % width == 0);
+        assert!(threads > 0 && width > 0 && threads.is_multiple_of(width));
         let mut lanes = Vec::with_capacity(threads / width);
         for lane in 0..threads / width {
             let pool = rayon::ThreadPoolBuilder::new()

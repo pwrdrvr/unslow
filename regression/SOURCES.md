@@ -101,3 +101,33 @@ It does not claim equivalence for a library compiled against its own Tokio,
 or for a Rayon closure that waits for a sibling on one worker. Application
 loads and native runtime accounting still need their own checks before a
 change becomes a default.
+
+## Progress under contention
+
+Run `cargo test --locked --test progress -- --test-threads=4` separately
+from timing work. [progress.rs](tests/progress.rs) compiles the same files
+under a stock Tokio import and under `use unslow as tokio`. On 64-bit Unix
+each runtime has 13 checks. The worker counts here are physical counts.
+There are no extra reserves and no I/O batching. A task may deliberately
+block a worker. A timeout or stalled test is a failure, never a timing sample.
+
+The source is Tokio's `perf/mt-regression-suite` at
+`dea7a470b6100c07876984025c73c57508486009`, under the
+[Tokio license](licenses/TOKIO-MIT). The tests retain the original loop
+counts, deadlines and public completion assertions. The cancellation test
+also checks each job's drop count individually.
+
+| Upstream file under `tokio/tests/` | What the consumer must observe |
+| --- | --- |
+| [rt_backlog.rs](tests/progress/backlog.rs) | A peer drains 128 unique IDs while the parent blocks. A single queued child and yielding siblings reach peers. All 4,096 cancellation guards drop once. |
+| [rt_last_searcher.rs](tests/progress/last_searcher.rs) | Timers, a Unix socket, external submissions and local children progress with one worker blocked. A burst can occupy every worker. |
+| [rt_earlier_timer.rs](tests/progress/earlier_timer.rs) | After cancelling later registrations a timer moved forward still fires, with time alone and with time plus I/O. |
+| [rt_threaded.rs](tests/progress/threaded.rs) | A self-woken parent can release a blocked child at zero and 256 preceding spawns. Local and foreign wakes return a task to its original single-worker pool. |
+| [rt_metrics.rs](tests/progress/metrics.rs) | A live-task count follows four waves of registration, cancellation and completion and reaches zero after shutdown. |
+
+The original test names describe Tokio internals. The assertions do not
+require either scheduler to implement a LIFO slot, a searcher, or the same
+queue capacity. Detached handles are dropped explicitly. Internal unstable
+overflow and cumulative spawn counters are omitted. The live gauge is read
+through a cloned handle each time because Unslow returns a snapshot. The
+tests exercise observed schedules and cannot prove progress on all schedules.

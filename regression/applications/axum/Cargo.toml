@@ -1,0 +1,13 @@
+[workspace]
+
+[package]
+name = "unslow-axum-entry"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dev-dependencies]
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "=1.55.0", features = ["rt-multi-thread", "net", "time", "sync"] }
+unslow = { path = "../../..", features = ["tokio"] }
