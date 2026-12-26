@@ -77,8 +77,8 @@ enum Reason {
 
 struct Ready {
     task: Job,
-    since: Instant,
-    placed: usize,
+    epoch: u64,
+    placed: u32,
     moved: Option<Reason>,
 }
 
@@ -94,6 +94,8 @@ struct Queue {
     polling: Vec<bool>,
     active: bool,
     closed: bool,
+    epoch: u64,
+    epoch_start: Option<Instant>,
     last_move: Option<Instant>,
     stats: Metrics,
 }
@@ -103,7 +105,8 @@ impl Queue {
         self.fifo.len() + usize::from(self.hot.is_some())
     }
 
-    fn push(&mut self, ready: Ready, hot: bool) {
+    fn push(&mut self, mut ready: Ready, hot: bool) {
+        ready.epoch = self.epoch;
         if hot {
             if let Some(old) = self.hot.replace(ready) {
                 self.fifo.push_back(old);
@@ -126,13 +129,16 @@ impl Queue {
         }
     }
 
-    fn oldest(&self) -> Option<Instant> {
-        self.fifo
-            .front()
-            .into_iter()
-            .chain(&self.hot)
-            .map(|item| item.since)
-            .min()
+    // Age only the entries known to have been present at two observations
+    // a full delay apart. The coordinator advances this clock, never enqueue.
+    fn sample(&mut self, now: Instant, delay: Duration) {
+        if self
+            .epoch_start
+            .is_none_or(|t| now.saturating_duration_since(t) >= delay)
+        {
+            self.epoch = self.epoch.wrapping_add(1);
+            self.epoch_start = Some(now);
+        }
     }
 
     fn leased(&self, now: Instant, cooldown: Duration) -> bool {
@@ -140,13 +146,16 @@ impl Queue {
             .is_some_and(|t| now.saturating_duration_since(t) < cooldown)
     }
 
-    fn pressure(&self, now: Instant, config: &Config) -> Option<Reason> {
+    fn pressure(&self, config: &Config) -> Option<Reason> {
         if self.depth() >= config.overload {
             Some(Reason::Overload)
         } else if self.depth() >= 2
             && self
-                .oldest()
-                .is_some_and(|t| now.saturating_duration_since(t) >= config.delay)
+                .fifo
+                .front()
+                .into_iter()
+                .chain(&self.hot)
+                .any(|item| self.epoch.wrapping_sub(item.epoch) >= 2)
         {
             Some(Reason::Delay)
         } else {
@@ -196,8 +205,8 @@ impl Lane {
         q.push(
             Ready {
                 task,
-                since: Instant::now(),
-                placed,
+                epoch: 0,
+                placed: placed as u32,
                 moved: None,
             },
             hot,
@@ -232,7 +241,7 @@ impl Lane {
                 if let Some(ready) = q.pop() {
                     q.polling[slot] = true;
                     q.stats.polls += 1;
-                    if ready.placed != worker {
+                    if ready.placed as usize != worker {
                         match ready.moved.unwrap_or(Reason::Stall) {
                             Reason::Overload => q.stats.overload_moves += 1,
                             Reason::Delay => q.stats.delay_moves += 1,
@@ -306,8 +315,8 @@ impl Core {
         q.push(
             Ready {
                 task,
-                since: Instant::now(),
-                placed,
+                epoch: 0,
+                placed: placed as u32,
                 moved: None,
             },
             worker.is_some(),
@@ -446,6 +455,7 @@ impl Balancer {
                 continue;
             };
             let stalled = self.observed[lane.id].stalled(&q, now, config.stall);
+            q.sample(now, config.delay);
             if q.closed || q.leased(now, config.cooldown) {
                 continue;
             }
@@ -480,7 +490,7 @@ impl Balancer {
                 if progressing.is_none_or(|(n, _)| q.depth() < n) {
                     progressing = Some((q.depth(), lane.id));
                 }
-                if let Some(reason) = q.pressure(now, config) {
+                if let Some(reason) = q.pressure(config) {
                     self.requests.push(Request {
                         source: lane.id,
                         turn: q.stats.polls,
@@ -546,7 +556,7 @@ impl Balancer {
             if dst.active {
                 return;
             }
-            let Some(reason) = src.pressure(now, config) else {
+            let Some(reason) = src.pressure(config) else {
                 return;
             };
             (reason, src.depth() / 2)
