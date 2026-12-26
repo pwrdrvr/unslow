@@ -221,6 +221,7 @@ impl Queue {
 struct Idle {
     owners: Vec<usize>,
     position: Vec<usize>,
+    armed: bool,
 }
 
 impl Idle {
@@ -244,6 +245,7 @@ impl Watch {
             idle: Mutex::new(Idle {
                 owners: (0..owners).collect(),
                 position: (0..owners).collect(),
+                armed: false,
             }),
             available: AtomicUsize::new(owners - 1),
             signal: Condvar::new(),
@@ -252,7 +254,6 @@ impl Watch {
     }
     fn activate(&self, id: usize) {
         let mut idle = lock(&self.idle);
-        let first = idle.all();
         let i = idle.position[id];
         debug_assert_eq!(idle.owners[i], id);
         idle.owners.swap_remove(i);
@@ -261,7 +262,10 @@ impl Watch {
         }
         self.available
             .store(idle.owners.last().copied().unwrap_or(usize::MAX), Relaxed);
-        if first {
+        // Only interrupt an indefinite park. Repeated idle/active changes
+        // within a sampling interval must not restart the timer or generate
+        // a coordinator wake for every externally completed request.
+        if std::mem::take(&mut idle.armed) {
             self.signal.notify_one();
         }
     }
@@ -341,10 +345,17 @@ impl Lane {
     fn start(&self, q: &mut Queue) {
         if !q.active {
             q.active = true;
-            self.watch.activate(self.id);
+            if self.monitored() {
+                self.watch.activate(self.id);
+            }
             self.signals[q.driver].notify_one();
             q.stats.activations += 1;
         }
+    }
+
+    fn monitored(&self) -> bool {
+        // A single physical worker has neither a peer nor a coordinator.
+        self.stride > 1 || self.signals.len() > 1
     }
 
     fn push(&self, task: Job) {
@@ -451,7 +462,9 @@ impl Lane {
                 }
                 if q.active {
                     q.active = false;
-                    self.watch.idle(self.id);
+                    if self.monitored() {
+                        self.watch.idle(self.id);
+                    }
                 }
             }
             q.stats.parks += 1;
@@ -873,12 +886,16 @@ impl Core {
         let mut idle = lock(&self.watch.idle);
         while !self.stopping.load(Acquire) {
             if idle.all() {
+                idle.armed = true;
                 idle = self
                     .watch
                     .signal
                     .wait(idle)
                     .unwrap_or_else(|e| e.into_inner());
-                continue;
+                idle.armed = false;
+                if self.stopping.load(Acquire) {
+                    break;
+                }
             }
             let (guard, timeout) = self
                 .watch
