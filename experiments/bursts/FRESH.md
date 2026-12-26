@@ -2,7 +2,8 @@
 
 [All comparisons](arrival.md) · [six-order grid](arrival.csv) ·
 [300 extra triples](arrival-tails.csv) · [binary hashes](arrival.json) ·
-[guest and compiler](arrival-host.txt) · [scheduler rules](../../docs/runtime.md)
+[guest and compiler](arrival-host.txt) · [clean export checks](arrival-tests.txt) ·
+[scheduler rules](../../docs/runtime.md)
 
 We saw occasional 1.7 ms waits during the [incremental study](INCREMENTAL.md).
 A CPU budget of eight had room for more than two active workers, but

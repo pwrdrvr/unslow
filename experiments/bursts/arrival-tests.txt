@@ -1,0 +1,30 @@
+e4a7b40623154164742c17bdc1dacad5b040faa3
+sources
+src/runtime.rs 402e3182ab74f6547ffcb0298ace1dde0607b4a7
+src/scheduler.rs 11a991946677464e419eb5551eab0e4e5d0fd219
+src/scheduler/burst.rs d70d4d132e688bc81399329261db7bcd9f0449d7
+src/task.rs f9a82c68ffac0ea346eb4f9dcf2c1b97275b68f9
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+binary: rustc
+commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
+commit-date: 2026-07-14
+host: x86_64-unknown-linux-gnu
+release: 1.97.1
+LLVM version: 22.1.6
+cargo 1.97.1 (c980f4866 2026-06-30)
+ok cargo fmt -- --check
+ok cargo test --locked
+59 passed, 0 ignored
+ok cargo test --locked --all-features
+64 passed, 0 ignored
+ok cargo test --locked --release --all-features
+64 passed, 0 ignored
+ok cargo clippy --all-targets --locked -- -D warnings
+ok cargo clippy --all-targets --all-features --locked -- -D warnings
+ok cargo doc --locked --no-deps --all-features
+ok cargo run --release --locked --features tokio --example loopback
+response = 42
+ok cargo +1.88.0 check --locked --all-targets --all-features
+ok cargo run --offline --release
+Cargo alias TCP, timer, nested spawn, JoinSet, spawn_blocking, cancellation passed
+Finished
