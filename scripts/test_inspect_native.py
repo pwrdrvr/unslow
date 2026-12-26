@@ -26,6 +26,7 @@ class TestNames(unittest.TestCase):
                 self.assertEqual(name(symbol), "Runnable::run")
         self.assertEqual(name("unslow::scheduler::Lane::push::h975fb19dc2eff41b"), "Lane::push")
         self.assertEqual(name("<unslow::scheduler::Balancer>::send"), "Balancer::send")
+        self.assertEqual(name("<unslow::scheduler::Core>::submit::<compare::F>"), "Core::submit")
 
     def test_do_not_attribute_nested_or_unrelated_symbols(self):
         for symbol in (f"core::ptr::drop_glue<{GNU_RUN}>", GNU_RUN + "::{closure#0}",
@@ -76,7 +77,7 @@ class TestInstructions(unittest.TestCase):
         self.assertEqual(row["div"], 5)
 
     def test_reject_raw_disassembly(self):
-        for op in ("f0 48 ff 08 lock decq (%rax)", "d65f03c0 ret"):
+        for op in ("f0 48 ff 08 lock decq (%rax)", "c3 retq", "d65f03c0 ret"):
             with self.subTest(op=op), self.assertRaisesRegex(ValueError, "no-show-raw-insn"):
                 parse(op)
 

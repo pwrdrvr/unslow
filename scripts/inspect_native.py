@@ -18,7 +18,9 @@ import sys
 
 LABEL = re.compile(r"^\s*[0-9a-fA-F]+ <(.+)>:\s*$")
 OP = re.compile(r"^\s*[0-9a-fA-F]+:\s+(\S+)(.*)")
-METHOD = re.compile(r"(<)?unslow::scheduler::(Lane|Core|Queue|Balancer)(?(1)>)::([a-z_][a-z_0-9]*)")
+METHOD = re.compile(
+    r"(<)?unslow::scheduler::(Lane|Core|Queue|Balancer)(?(1)>)::([a-z_][a-z_0-9]*)(?:::<.+>)?"
+)
 RUN = re.compile(r"<unslow::task::Task<.+> as unslow::task::Runnable>::run")
 LSE = re.compile(
     r"(?:cas|swp|ld(?:add|clr|eor|set|[su]m(?:ax|in)))a?l?[bh]?"
@@ -40,8 +42,9 @@ def normalize(symbol):
     if "$LT$" in symbol:
         symbol = (symbol.lstrip("_").replace("..", "::").replace("$GT$", ">")
                   .replace("$LT$", "<").replace("$u20$", " "))
-    symbol = re.sub(r"\b(unslow|std|alloc)\[[0-9a-f]+\]", r"\1", symbol)
-    return re.sub(r"(?:::h[0-9a-f]+)?(?:\.llvm\.\d+)?$", "", symbol)
+    symbol = re.sub(r"\b(unslow|std)\[[0-9a-f]+\]", r"\1", symbol)
+    symbol = re.sub(r"\.llvm\.\d+$", "", symbol)
+    return re.sub(r"::h[0-9a-f]{16}$", "", symbol)
 
 
 def name(symbol):
@@ -83,7 +86,7 @@ def read(stream):
         if not current or not (insn := OP.match(line)):
             continue
         op, args = insn[1].lower(), insn[2].strip()
-        if re.match(r"^(?:[0-9a-f]{8}|[0-9a-f]{2}\s+[0-9a-f]{2})\b", op + " " + args):
+        if op != "dc" and re.fullmatch(r"[0-9a-f]{2}|[0-9a-f]{8}", op):
             raise ValueError("pass --no-show-raw-insn to objdump")
         # Some LLVM dumps put the x86 lock prefix on a line of its own.
         if op == "lock" and not args:
@@ -91,7 +94,8 @@ def read(stream):
             continue
         current["instructions"] += 1
         operands = re.split(r"[#;]", args, 1)[0]
-        if pending_lock or op == "lock" or (op in ("xacquire", "xrelease") and re.match(r"lock\b", args)):
+        explicit_lock = op == "lock" or (op in ("xacquire", "xrelease") and re.match(r"lock\b", args))
+        if pending_lock or explicit_lock:
             current["lock"] += 1
         elif re.fullmatch(r"xchg[bwlq]?", op) and ("(" in operands or "[" in operands):
             current["mem_xchg"] += 1
