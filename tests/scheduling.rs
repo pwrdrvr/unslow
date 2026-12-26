@@ -317,3 +317,154 @@ fn sustained_overload_reaches_advertised_idle_owners_before_the_next_sample() {
     assert_eq!(stats.stall_moves + stats.delay_moves, 0);
     assert_eq!(stats.spawns, 513);
 }
+
+#[test]
+fn a_single_overloaded_poll_shares_before_sampling_and_keeps_a_local_share() {
+    // A whole burst fits between samples. No later enqueue or coordinator
+    // tick should be necessary. The first task on each owner waits so none
+    // of the already selected owners can be advertised a second time.
+    for (width, threshold, shares) in [(32, 32, 4), (49, 32, 4), (128, 32, 4)] {
+        let owners = 4;
+        let rt = builder()
+            .worker_threads(owners)
+            .check_interval(LIMIT * 3)
+            .overload_threshold(threshold)
+            .build()
+            .unwrap();
+        let deadline = Instant::now() + LIMIT;
+        while rt.metrics().parks < owners as u64 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (sent, got) = mpsc::channel();
+        let parent = rt.spawn(async move {
+            let mut joins = Vec::new();
+            for i in 0..width {
+                let sent = sent.clone();
+                joins.push(spawn(async move {
+                    let (release, hold) = mpsc::channel::<()>();
+                    sent.send((worker_id().unwrap(), release)).unwrap();
+                    // Release by dropping the sender, including on failure.
+                    let _ = hold.recv_timeout(LIMIT * 2);
+                    i
+                }));
+            }
+            let mut sum = 0;
+            for join in joins {
+                sum += join.await.unwrap();
+            }
+            sum
+        });
+        // Two turns on the producer establish nontrivial service time.
+        for _ in 0..2 {
+            let (_, release) = got.recv_timeout(LIMIT).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+            drop(release);
+        }
+        let mut busy = Vec::new();
+        for _ in 0..shares {
+            let (id, release) = got.recv_timeout(LIMIT).unwrap();
+            assert!(!busy.iter().any(|&(other, _)| other == id));
+            busy.push((id, release));
+        }
+        drop(busy);
+        for _ in shares + 2..width {
+            drop(got.recv_timeout(LIMIT).unwrap());
+        }
+        assert_eq!(block_on(parent).unwrap(), (0..width).sum::<usize>());
+        let m = rt.metrics();
+        assert!(m.batches >= (shares - 1) as u64);
+        assert_eq!(m.overload_moves, m.batches * 2);
+        assert!(m.overload_moves <= (width - 3) as u64);
+        assert_eq!(
+            (m.coordinator_checks, m.delay_moves, m.stall_moves),
+            (0, 0, 0)
+        );
+    }
+}
+
+#[test]
+fn below_threshold_poll_keeps_all_its_children() {
+    for (width, threshold) in [(31, 32), (49, 50), (128, 129)] {
+        let rt = builder()
+            .worker_threads(4)
+            .check_interval(LIMIT * 3)
+            .overload_threshold(threshold)
+            .build()
+            .unwrap();
+        block_on(rt.spawn(async move {
+            let owner = worker_id();
+            let children: Vec<_> = (0..width).map(|_| spawn(async { worker_id() })).collect();
+            for child in children {
+                assert_eq!(child.await.unwrap(), owner);
+            }
+        }))
+        .unwrap();
+        assert_eq!(rt.metrics().moves(), 0);
+    }
+}
+
+#[test]
+fn one_free_worker_reaches_siblings_behind_both_a_source_and_a_helper() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const WIDTH: usize = 32;
+    let rt = builder()
+        .worker_threads(3)
+        .check_interval(Duration::from_millis(12))
+        .build()
+        .unwrap();
+    let (blocked, trapped) = mpsc::channel();
+    let (done, completed) = mpsc::channel();
+    let parent = rt.spawn(async move {
+        let owner = worker_id().unwrap();
+        let helper_blocked = Arc::new(AtomicBool::new(false));
+        let mut tasks = Vec::new();
+        for id in 0..WIDTH {
+            let helper = helper_blocked.clone();
+            let blocked = blocked.clone();
+            let done = done.clone();
+            tasks.push(spawn(async move {
+                let on_source = worker_id() == Some(owner);
+                if id == WIDTH - 1 || id == 0 {
+                    // The initial hot and FIFO turns establish the service sample.
+                    std::thread::sleep(Duration::from_micros(80));
+                } else if !on_source && !helper.swap(true, Ordering::Relaxed) {
+                    let (release, hold) = mpsc::channel::<()>();
+                    blocked.send((id, release)).unwrap();
+                    let _ = hold.recv_timeout(LIMIT * 2);
+                } else {
+                    done.send(id).unwrap();
+                }
+                id
+            }));
+        }
+        let mut tasks = tasks.into_iter();
+        assert_eq!(tasks.next().unwrap().await.unwrap(), 0);
+        // The parent resumes in the hot slot. Block it directly. A fast
+        // helper is allowed to have drained every offered sibling already.
+        let late = spawn(async move { done.send(WIDTH).unwrap() });
+        let (release, hold) = mpsc::channel::<()>();
+        blocked.send((0, release)).unwrap();
+        let _ = hold.recv_timeout(LIMIT * 2);
+        late.await.unwrap();
+        for (id, task) in (1..WIDTH).zip(tasks) {
+            assert_eq!(task.await.unwrap(), id);
+        }
+    });
+    let a = trapped.recv_timeout(LIMIT).unwrap();
+    let b = trapped.recv_timeout(LIMIT).unwrap();
+    assert_ne!(a.0 == 0, b.0 == 0);
+    let mut ids = vec![a.0, b.0];
+    // Every other sibling must be reachable by the only free worker,
+    // including entries already offered to the blocked helper.
+    for _ in 0..WIDTH - 2 {
+        ids.push(completed.recv_timeout(LIMIT).unwrap());
+    }
+    ids.sort_unstable();
+    assert_eq!(ids, (0..WIDTH - 1).chain([WIDTH]).collect::<Vec<_>>());
+    assert!(rt.metrics().stall_moves >= 2);
+    drop((a, b));
+    block_on(parent).unwrap();
+}

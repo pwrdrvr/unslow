@@ -114,9 +114,9 @@ impl Builder {
         self
     }
 
-    /// Minimum time before reversing a transfer or rebalancing a moved
-    /// queue. A wide burst can still send multiple batches to idle owners
-    /// in the same direction while its lease is active.
+    /// Cooldown for rebalancing previously moved work. A wide producer may
+    /// send several batches during a lease. A parked sender may receive a
+    /// fresh group of siblings during its cooldown.
     pub fn cooldown(&mut self, duration: Duration) -> &mut Self {
         self.cooldown = duration;
         self

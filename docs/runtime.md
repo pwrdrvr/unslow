@@ -69,13 +69,15 @@ Only the stalled-poll path can use a non-idle recipient.
 | --- | --- | --- |
 | Queue pressure | At least 32 ready | Send half the queue, up to 256 oldest FIFO entries, to an idle owner. |
 | Ready age | At least 500 µs and two ready | Apply the same split. Age uses two observed epoch changes separated by the configured delay. |
-| Wide burst inside a poll | At least 128 ready and at least the configured pressure threshold | At multiples of 32, try a single advertised idle owner. Send 64–256 FIFO entries and keep at least 64. The last wide burst sizes the batch. |
+| One poll fills an empty queue | 32–128 new siblings by default, plus a service sample | Invite up to seven idle owners to share just that group. |
+| Sustained burst inside a poll | At least 128 ready and at least the configured pressure threshold | At multiples of 32, try one advertised idle owner. Defer the first fresh 128 to the poll boundary or the 129th admission. Send 64–256 FIFO entries and keep at least 64. The last wide burst sizes the batch. |
 | Unchanged poll with ready work behind it | At least 500 µs since observation | Prefer an idle reserve of the same owner. Otherwise try an idle owner, an unused reserve on another stalled queue, or a progressing owner. Include the hot slot and allow even a singleton to escape. |
 
 The coordinator samples at 250 µs while active. It tries queue locks without
 waiting for slow owners. It rechecks the move conditions under both locks.
-A one millisecond lease prevents reversing recent transfers. A sustained
-producer may send additional batches in the same direction to idle peers.
+A one millisecond lease normally prevents reversing recent transfers. A
+sustained producer may send additional batches in the same direction to
+idle peers. A parked former sender may accept a new group of siblings.
 Stalled owners take priority during a scan. The old driver finishes its
 current poll, publishes any wake to the current driver, and then parks.
 There is no migration of an executing stack.
@@ -86,6 +88,38 @@ descheduled coordinator can all extend it. A CPU-bound poll can look like a
 blocked poll. When every physical worker is blocked, the scheduler cannot
 guarantee progress. Avoid synchronous waits in async code. Use the blocking
 pool for synchronous operations or a bounded CPU pool for sustained computation.
+
+## Finite groups of siblings
+
+One parent can spawn a whole group and return between coordinator samples.
+For a previously empty queue filled in one poll, the owner records the
+FIFO length at the poll boundary. It leaves the hot slot local. This path
+requires at least `max(16, overload_threshold)` new siblings, at most 128,
+and an advertised idle peer. A threshold above 128 disables it.
+
+The owner measures two driver turns. If they take at least 16 µs, it can
+invite idle helpers. A coordinator observation can also qualify a slow
+first turn. The time includes OS preemption. The next qualifying group
+of the same width can reuse that observation once within 16 ms and renews
+the sample. A cheap group of 128 can still send one ordinary 64-task batch.
+Only selected groups need these clock reads.
+
+The invitation identifies one source and one producer turn. Each helper
+gets two entries on its ordinary queue before it can poll either. When
+the queue drains, it checks incoming work first. If still empty, it drops
+its own lock, acquires the named source lock, and tries its own queue lock
+without waiting. A successful refill deposits another pair. A failed
+refill ends the invitation. Local FIFO pops and refills both reduce the
+original count. New arrivals cannot increase it. Transfers, driver changes
+and parking invalidate offers. Refills expire after 16 ms and do not renew
+the source cooldown.
+
+The original group therefore bounds both the work and the number of
+checks. There is no separate list of tasks that shutdown or stall rescue
+could overlook. The [unit tests](../src/scheduler/burst/tests.rs) exercise
+stale invitations, later arrivals and the wide-burst boundary. The
+[progress tests](../tests/scheduling.rs) block both the source and a helper
+while a third worker reaches the queued siblings.
 
 ## Reading counters
 
@@ -103,6 +137,8 @@ as approximate. For exact totals, finish the measured work first.
   wakes on a new owner are local unless moved again.
 - `parks` counts condition waits. It cannot substitute for OS context
   switches or system calls. `coordinator_checks` counts active scans.
+- `num_workers()` returns `worker_threads`, including parked reserves and
+  excluding the coordinator, I/O driver and blocking pool.
 
 ## Cancellation and shutdown
 

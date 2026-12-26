@@ -1,3 +1,5 @@
+mod burst;
+
 use crate::lock;
 use crate::runtime::{Config, Metrics};
 use crate::task::{self, Job, JoinHandle};
@@ -91,14 +93,14 @@ struct Ready {
 }
 
 #[derive(Default)]
-struct Burst {
+struct Wide {
     poll: u64,
     peak: usize,
     sent: usize,
     chunk: usize,
 }
 
-impl Burst {
+impl Wide {
     fn observe(&mut self, poll: u64, depth: usize, owners: usize) -> usize {
         if self.poll != poll {
             // Use the last wide burst as a hint, never as evidence of
@@ -132,7 +134,8 @@ struct Queue {
     epoch_start: Option<Instant>,
     last_move: Option<Instant>,
     received: bool,
-    burst: Burst,
+    burst: burst::Burst,
+    wide: Wide,
     stats: Metrics,
 }
 
@@ -147,6 +150,7 @@ impl Queue {
     fn handoff(&mut self, slot: usize) {
         debug_assert!(self.driver_polling);
         debug_assert!(slot != self.driver && !self.superseded[slot]);
+        self.burst.invalidate();
         self.superseded[self.driver] = true;
         self.driver = slot;
         self.driver_polling = false;
@@ -177,6 +181,7 @@ impl Queue {
             self.hot.take()
         } else {
             self.streak = 0;
+            self.burst.pop_front();
             self.fifo.pop_front()
         }
     }
@@ -409,10 +414,18 @@ impl Lane {
         }
     }
 
-    fn next(&self, worker: usize, stopping: &AtomicBool, yielded: Option<Job>) -> Option<Job> {
+    fn next(&self, worker: usize, core: &Core, yielded: Option<Job>) -> Option<Job> {
+        let stopping = &core.stopping;
         let slot = worker / self.stride;
         let mut q = lock(&self.queue);
         if q.driver == slot {
+            if q.burst.check_turn == q.stats.polls
+                && q.driver_polling
+                && !q.closed
+                && !stopping.load(Acquire)
+            {
+                core.after_poll(&mut q, self.id);
+            }
             q.driver_polling = false;
         } else {
             q.superseded[slot] = false;
@@ -445,6 +458,14 @@ impl Lane {
             if q.driver == slot {
                 if q.depth() == 0 {
                     self.receive(&mut q, true);
+                    if let Some(invitation) = q.burst.invitation.take()
+                        && q.depth() == 0
+                    {
+                        drop(q);
+                        core.take_offered(self, invitation);
+                        q = lock(&self.queue);
+                        continue;
+                    }
                 } else if (q.streak >= 3 || q.stats.polls & 15 == 0) && self.pending.load(Acquire) {
                     self.receive(&mut q, false);
                 }
@@ -461,6 +482,7 @@ impl Lane {
                     return Some(ready.task);
                 }
                 if q.active {
+                    q.burst.invalidate();
                     q.active = false;
                     if self.monitored() {
                         self.watch.idle(self.id);
@@ -551,15 +573,12 @@ impl Core {
         q.stats.spawns += 1;
         q.stats.nested_spawns += 1;
         lane.start(&mut q);
-        // A single poll can generate a whole burst between coordinator
-        // samples. Check a single advertised idle owner at coarse watermarks.
+        let depth = q.depth();
         if self.config.owners > 1
-            && q.depth() >= 128
-            && q.depth().is_multiple_of(32)
-            && q.depth() >= self.config.overload
             && worker == placed
+            && (depth == 1 || depth >= self.config.overload)
         {
-            self.offer(&mut q);
+            self.admission(&mut q, depth);
         }
         Ok(join)
     }
@@ -567,18 +586,21 @@ impl Core {
     #[cold]
     fn offer(&self, src: &mut Queue) {
         let depth = src.depth();
-        let chunk = src.burst.observe(src.stats.polls, depth, self.lanes.len());
-        if depth < chunk + 64 {
-            return;
+        let chunk = src.wide.observe(src.stats.polls, depth, self.lanes.len());
+        if depth >= chunk + 64 && self.offer_chunk(src, chunk) {
+            src.wide.sent += chunk;
         }
+    }
+
+    fn offer_chunk(&self, src: &mut Queue, chunk: usize) -> bool {
         let Some(target) = self.lanes.get(self.watch.available.load(Relaxed)) else {
-            return;
+            return false;
         };
         let Ok(mut dst) = target.queue.try_lock() else {
-            return;
+            return false;
         };
         if dst.closed || dst.active || target.pending.load(Acquire) {
-            return;
+            return false;
         }
         let now = Instant::now();
         // A sustained producer can export fresh work repeatedly. No owner
@@ -586,16 +608,16 @@ impl Core {
         if (src.received && src.leased(now, self.config.cooldown))
             || (!dst.received && dst.leased(now, self.config.cooldown))
         {
-            return;
+            return false;
         }
         Balancer::send(src, target, &mut dst, Reason::Overload, chunk, now);
-        src.burst.sent += chunk;
+        true
     }
 
     pub fn work(&self, worker: usize) {
         let lane = &self.lanes[worker % self.lanes.len()];
         let mut yielded = None;
-        while let Some(task) = lane.next(worker, &self.stopping, yielded.take()) {
+        while let Some(task) = lane.next(worker, self, yielded.take()) {
             yielded = task.run(lane.id);
         }
     }
@@ -767,7 +789,12 @@ impl Balancer {
                 if progressing.is_none_or(|(n, _)| q.depth() < n) {
                     progressing = Some((q.depth(), lane.id));
                 }
-                if let Some(reason) = q.pressure(config) {
+                let pressure = if q.burst.slow(now) {
+                    Some(Reason::Overload)
+                } else {
+                    q.pressure(config)
+                };
+                if let Some(reason) = pressure {
                     self.requests.push(Request {
                         source: lane.id,
                         turn: q.stats.polls,
@@ -813,6 +840,14 @@ impl Balancer {
         let Ok(mut src) = core.lanes[request.source].queue.try_lock() else {
             return;
         };
+        if request.reason != Reason::Stall
+            && !src.closed
+            && !src.leased(now, config.cooldown)
+            && src.burst.slow(now)
+        {
+            core.share(&mut src, request.source, now);
+            return;
+        }
         let Ok(mut dst) = target.queue.try_lock() else {
             return;
         };
@@ -859,6 +894,13 @@ impl Balancer {
         count: usize,
         now: Instant,
     ) {
+        src.burst.exported(src.stats.polls);
+        dst.burst.invalidate();
+        Self::move_tasks(src, dst, reason, count, now);
+        target.start(dst);
+    }
+
+    fn move_tasks(src: &mut Queue, dst: &mut Queue, reason: Reason, count: usize, now: Instant) {
         // Bound time spent holding both locks, even on extreme fanout.
         for _ in 0..count.min(256) {
             // The blocked driver cannot service its hot slot. Include its
@@ -876,7 +918,6 @@ impl Balancer {
         dst.last_move = Some(now);
         dst.received = true;
         src.stats.batches += 1;
-        target.start(dst);
     }
 }
 
