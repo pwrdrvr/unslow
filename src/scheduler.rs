@@ -326,6 +326,12 @@ impl Lane {
         std::mem::swap(&mut inbox.jobs, &mut batch);
         self.pending.store(false, Release);
         drop(inbox);
+        if parking && q.received && batch.len() == 1 {
+            // next() takes this single external root immediately under
+            // the same lock. No older item can claim its producer turn.
+            debug_assert_eq!(q.depth(), 0);
+            q.burst.external_turn = Some(q.stats.polls.wrapping_add(1));
+        }
         let placed = (self.id + self.stride * q.driver) as u32;
         q.stats.spawns += batch.len() as u64;
         for task in batch.drain(..) {

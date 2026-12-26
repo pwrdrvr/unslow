@@ -98,3 +98,74 @@ fn a_helper_can_only_drain_its_own_original_prefix() {
     core.close();
     assert_eq!(core.metrics().live, 0);
 }
+
+#[test]
+fn only_a_lone_new_external_root_can_share_during_a_receiver_lease() {
+    use std::future::poll_fn;
+    use std::task::Poll;
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Arrival {
+        Fresh,
+        OlderSibling,
+        Woken,
+        Migrated,
+    }
+
+    for arrival in [
+        Arrival::Fresh,
+        Arrival::OlderSibling,
+        Arrival::Woken,
+        Arrival::Migrated,
+    ] {
+        let core = pool(3);
+        let lane = &core.lanes[0];
+        let now = Instant::now();
+        {
+            let mut q = lock(&lane.queue);
+            q.received = true;
+            q.last_move = Some(now);
+        }
+        let saved = Arc::new(std::sync::Mutex::new(None));
+        let waiter = saved.clone();
+        let root = poll_fn(move |cx| {
+            *lock(&waiter) = Some(cx.waker().clone());
+            Poll::<()>::Pending
+        });
+        if arrival == Arrival::Migrated {
+            assert!(core.submit(Some(1), root).is_ok());
+            let mut src = lock(&core.lanes[1].queue);
+            let mut dst = lock(&lane.queue);
+            Balancer::send(&mut src, lane, &mut dst, Reason::Stall, 1, now);
+        } else {
+            if arrival == Arrival::OlderSibling {
+                assert!(lane.inject(async {}, &core.stopping).is_ok());
+            }
+            assert!(lane.inject(root, &core.stopping).is_ok());
+        }
+        let mut task = lane.next(0, &core, None).unwrap();
+        if arrival == Arrival::OlderSibling || arrival == Arrival::Woken {
+            assert!(task.run(0).is_none());
+            if arrival == Arrival::Woken {
+                lock(&saved).take().unwrap().wake();
+            }
+            task = lane.next(0, &core, None).unwrap();
+        }
+        submit(&core, 32);
+        {
+            let mut src = lock(&lane.queue);
+            core.after_poll(&mut src, 0);
+            assert!(src.burst.sample.is_some(), "{arrival:?}");
+            core.share(&mut src, 0, now);
+            assert_eq!(src.burst.shared, arrival == Arrival::Fresh, "{arrival:?}");
+            if arrival != Arrival::Fresh {
+                // Changing only the observed time allows ordinary sharing.
+                core.share(&mut src, 0, now + core.config.cooldown);
+                assert!(src.burst.shared, "{arrival:?}");
+            }
+        }
+        task.close();
+        core.close();
+        assert_eq!(core.metrics().live, 0);
+    }
+}

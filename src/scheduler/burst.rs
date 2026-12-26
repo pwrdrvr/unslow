@@ -32,6 +32,7 @@ struct Sample {
 pub(super) struct Burst {
     producer: u64,
     before: u64,
+    pub external_turn: Option<u64>,
     pub check_turn: u64,
     pub invitation: Option<Invitation>,
     last_export: u64,
@@ -45,6 +46,7 @@ pub(super) struct Burst {
 impl Burst {
     pub fn invalidate(&mut self) {
         self.invitation = None;
+        self.external_turn = None;
         self.check_turn = 0;
         self.remaining = 0;
         self.sample = None;
@@ -146,7 +148,14 @@ impl Core {
 
     #[cold]
     pub(super) fn share(&self, src: &mut Queue, owner: usize, now: Instant) {
-        if src.received && src.leased(now, self.config.cooldown) {
+        // A previous group may still have a receiver lease on this lane.
+        // Only a fresh root taken directly from an otherwise empty inbox
+        // can share its *new* siblings during that lease. A wake, transfer
+        // or later poll never receives this exception.
+        if src.received
+            && src.burst.external_turn != Some(src.burst.generation)
+            && src.leased(now, self.config.cooldown)
+        {
             return;
         }
         let Ok(idle) = self.watch.idle.try_lock() else {

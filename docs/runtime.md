@@ -122,6 +122,15 @@ stale invitations, later arrivals and the wide-burst boundary. The
 [progress tests](../tests/scheduling.rs) block both the source and a helper
 while a third worker reaches the queued siblings.
 
+One receiver lease exception matters when independent requests arrive in
+succession. An owner may have helped with a previous request and returned
+to an empty queue. If it takes one external root directly from an otherwise
+empty inbox, that root's **first** poll can offer its own newly spawned
+siblings. All the normal depth and service tests still apply. A buffered
+batch, a migrated parent or a subsequent wake does not qualify. This keeps
+an unrelated request from waiting for the previous group's cooldown while
+protecting previously moved tasks from bouncing back.
+
 ## Reading counters
 
 `Runtime::metrics()` samples owners one at a time. Treat concurrent snapshots
