@@ -95,7 +95,7 @@ impl Job {
     }
 }
 
-const HEADER: &str = "engine,case,budget,workers,owners,jobs,clients,width,rounds,checksum,wall_ns,user_us,sys_us,cpu_ns_job,jobs_sec,cores,switches,voluntary,involuntary,p50_ns,p95_ns,p99_ns,p999_ns,max_ns,cross_edges,resume_changes,moves,stall_moves,delay_moves,overload_moves,batches,handoffs,parks,checks,polls,spawns";
+const HEADER: &str = "engine,case,budget,workers,owners,jobs,clients,width,rounds,checksum,wall_ns,user_us,sys_us,cpu_ns_job,jobs_sec,cores,switches,voluntary,involuntary,p50_ns,p95_ns,p99_ns,p999_ns,max_ns,cross_edges,resume_changes,moves,stall_moves,delay_moves,overload_moves,batches,handoffs,parks,checks,polls,spawns,mach_calls,unix_calls";
 
 fn measure(
     engine: &str,
@@ -155,6 +155,8 @@ fn measure(
         delta(|m| m.coordinator_checks),
         delta(|m| m.polls),
         delta(|m| m.spawns),
+        cpu.mach_calls.map(|x| x.to_string()).unwrap_or_default(),
+        cpu.unix_calls.map(|x| x.to_string()).unwrap_or_default(),
     ]
     .join(",");
     println!("{HEADER}");
