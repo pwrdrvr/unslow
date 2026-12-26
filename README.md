@@ -5,11 +5,12 @@ inherits its parent's queue. An external wake returns to that queue. Idle
 workers wait on condition variables. A coordinator only intervenes on observed
 queue pressure, queue age, or a stalled poll with work waiting behind it.
 
-See the [scheduling policy](docs/runtime.md), [measurements and regressions](evidence/README.md),
+See the [scheduling policy](docs/runtime.md), [task and wake protocol](docs/tasks.md),
+[measurements and regressions](evidence/README.md),
 [CPU scaling study](regression/studies/scaling/README.md) and
 [machine-code and kernel checks](evidence/kernel/README.md). Four and eight
-CPU chain and fanout cases were faster and used less CPU on all three Linux
-hosts. One-CPU performance varied. Socket echo and uneven batches had visible
+CPU chain and fanout cases at `3a56fa5` were faster and used less CPU on all
+three Linux hosts. One-CPU performance varied. Socket echo and uneven batches had visible
 tail-latency regressions. Use the included workloads to check your mix.
 
 ## Try it

@@ -1,0 +1,107 @@
+# Who owns a task?
+
+A spawn allocates one [task](../src/task.rs) in an `Arc`. Its address stays
+fixed until the future is dropped. Queues, wakers, handles and the suspended
+task registry can keep it alive. Only the thread that owns the poll right
+can access the future. This distinction lets a `Send` future move to another
+worker without requiring `Sync` or `Unpin`.
+
+## Scheduling and waking
+
+The task state is an atomic bit set. These are the ordinary states before
+cancellation. The queue and the worker in the middle of an enqueue can each
+represent the single scheduled poll.
+
+| Bits | Poll right | Effect of a wake |
+| --- | --- | --- |
+| `NOTIFIED` | Scheduled | Coalesce with the existing request. |
+| `RUNNING` | One worker | Record `NOTIFIED` for that worker. |
+| `RUNNING \| NOTIFIED` | One worker | Keep one outstanding request. |
+| Empty | Suspended | The first waker sets `NOTIFIED` and enqueues on the current owner. |
+| `DONE`, with any other bits | Finished | No enqueue. |
+
+The worker claims `RUNNING` by compare-and-exchange. A wake is an
+acquire-release read-modify-write even when it coalesces. The poll owner
+stores its lane number before releasing the task. If a wake races a pending
+return, the transition to empty either succeeds first, leaving the enqueue
+to the waker, or fails. In the latter case the poll owner can consume the
+outstanding wake by transferring its current reference to the queue.
+Cancellation adds `CANCEL` and a notification. The same state transitions
+prevent an abort from dropping a future in the middle of a poll.
+
+The poll's temporary `Waker` borrows the worker's `Arc`. Only a reference to
+it is passed into user code. Cloning makes an owned standard `Arc` waker
+that can leave the poll and cross threads. `will_wake` can return false for
+the borrowed waker and a saved clone of the same task. See the
+[identity, pinning and external wake tests](../tests/runtime.rs).
+
+## Sleep and shutdown
+
+A ready leaf never needs a registry slot. A task that can become suspended
+first registers on its original lane. That lane stays its home even when
+the coordinator moves a later poll. This also retains a detached future
+that returns `Pending` without keeping a waker. An already scheduled
+self-wake can go straight back to the queue.
+
+Shutdown stops admission, closes the queues, detaches their pending work
+and registry entries, then runs cancellation callbacks outside queue locks.
+An already claimed poll can return a value or a panic. Its worker deals
+with a pending return, including the case where shutdown closed the home
+before registration. The root passed to `block_on` remains the caller's
+future. It is not part of the registry.
+
+Only a previously suspended task can be newly enqueued through a saved
+waker. A closed lane can therefore discard that redundant queue reference
+and leave cancellation to the detached home registry. This avoids recursive
+cancellation through a long chain of join waiters. A self-wake returned
+directly by the polling worker can precede registration and must be closed
+explicitly. See [shutdown tests](../tests/shutdown.rs) and
+[forced interleavings](../tests/interleavings.rs).
+
+## Joining and detaching
+
+The single producer publishes the value and the exclusive `JoinHandle`
+consumer publishes a waiter. The two cells have separate ownership rules.
+
+- In `OPEN` the consumer owns the waiter. A repoll can reclaim a previously
+  published waiter by changing `WAITING` back to `OPEN`. It takes the old
+  waker out before calling any user code. A failed replacement clone
+  leaves the handle usable.
+- The release transition to `WAITING` publishes the waiter. Completion
+  swaps to `READY` with acquire-release ordering after writing the result.
+  If it acquired `WAITING`, it alone may take and signal that waiter. If
+  the consumer lost the registration race, it acquires `READY` and can
+  discard its unpublished waiter and take the result.
+- Dropping a handle sets `DETACHED`. A consumer that acquires `READY` owns
+  result disposal. If detachment came first the producer disposes of the
+  result. The first operation to claim a published waiter owns its disposal.
+
+A [JoinSet](../src/task/join_set.rs) uses one completion signal per slot.
+A cancelled `join_next` wait does not consume a result. Detaching all tasks
+replaces the signal queue so a late signal cannot address a reused slot.
+[Lifecycle tests](../tests/lifecycle.rs) force replacement callbacks to
+complete a task reentrantly.
+
+## Limits and checks
+
+The executor contains unwinding panics from polling, dropping the future
+and signaling join waiters. A panic in future destruction replaces the
+pending outcome. A second panicking payload during error disposal can be
+intentionally leaked. Rust's aborting panic mode, process termination and
+a destructor that itself panics while unwinding cannot be recovered this
+way. A permanently blocked poll cannot be interrupted.
+
+Run the default and optional-driver suites in release and debug profiles.
+These Miri checks exercise selected transitions and the finite sharing
+rules. They need the nightly Miri component and do not exhaust all possible
+interleavings.
+
+```sh
+cargo test --locked
+cargo test --locked --all-features
+cargo test --release --locked --all-features
+export MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-many-seeds=0..4"
+cargo +nightly miri test --locked --lib burst::tests
+cargo +nightly miri test --locked --test shutdown closing_a_deep_chain
+cargo +nightly miri test --locked --test runtime pinned_future_keeps_its_address
+```

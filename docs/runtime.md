@@ -2,8 +2,9 @@
 
 An owner is a queue. Its driver is the worker allowed to take the next task
 from that queue. Every worker has one fixed owner. A reserve worker parks
-until it is designated the new driver. There is no random victim selection
-and a worker with no work never looks in another worker's queue.
+until it is designated the new driver. Workers never search for work.
+A worker that just completed an invited batch can ask the named source
+for the next pair from that same batch before parking.
 
 ## Provisioning
 
@@ -156,6 +157,8 @@ on one of this runtime's workers avoids joining itself. `shutdown_background`
 skips the thread joins, although cancelling idle futures can still run
 their destructors on the caller. A poll that never returns cannot be
 forcibly cancelled. Do not rely on abort to interrupt blocking calls.
+The [task and wake protocol](tasks.md) describes how polling, waking,
+joining and cancellation transfer ownership of a task's data.
 
 ## Tokio boundary
 
