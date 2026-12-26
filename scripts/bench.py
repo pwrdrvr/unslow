@@ -62,7 +62,7 @@ def collect(args):
                             raise ValueError(f"unmatched checksum for {profile}, {cpu}, {engine}")
                         row = {"profile": profile, "trial": trial + 1, "position": position + 1, **row}
                         if not writer:
-                            writer = csv.DictWriter(output, fieldnames=row.keys())
+                            writer = csv.DictWriter(output, fieldnames=row.keys(), lineterminator="\n")
                             writer.writeheader()
                         writer.writerow(row)
                         output.flush()
