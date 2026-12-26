@@ -5,8 +5,9 @@ inherits its parent's queue. An external wake returns to that queue. Idle
 workers wait on condition variables. A coordinator only intervenes on observed
 queue pressure, queue age, or a stalled poll with work waiting behind it.
 
-See the [scheduling policy](docs/runtime.md), [measurements and regressions](evidence/README.md)
-and [machine-code and kernel checks](evidence/kernel/README.md). Four and eight
+See the [scheduling policy](docs/runtime.md), [measurements and regressions](evidence/README.md),
+[CPU scaling study](regression/studies/scaling/README.md) and
+[machine-code and kernel checks](evidence/kernel/README.md). Four and eight
 CPU chain and fanout cases were faster and used less CPU on all three Linux
 hosts. One-CPU performance varied. Socket echo and uneven batches had visible
 tail-latency regressions. Use the included workloads to check your mix.
@@ -81,7 +82,7 @@ On macOS or Linux with Python 3, run from the repository root.
 ```sh
 cargo build --locked --release --features tokio --example compare
 python3 scripts/bench.py --repeat 6 --out results.csv
-python3 scripts/bench.py --summary results.csv
+python3 scripts/bench.py --summary results.csv --repeat 6 --cpus 1 4 8 --scale 1
 ```
 
 All variants share [one async workload implementation](examples/shared/work.rs).
@@ -105,13 +106,15 @@ cargo run --release --locked --example rescue -- 100
 cargo run --release --locked --example calibrate
 ```
 
-The rescue probe measures spawn to first child poll while its parent waits
-synchronously. A 20 ms fuse prevents hanging. The latency distribution includes
-timeouts. The `before_fuse` column counts children that signalled the parent
-before it timed out. The timeout starts after spawn. The single physical
-worker controls run up to five attempts, so compare success fractions.
-The calibration compares 200,000 OS yields, 200,000 async yields, and an idle
-pool. Kernel entries, context switches and system CPU measure different things.
+The rescue probe measures spawn to first child poll. The parent starts a
+synchronous receive with a 20 ms timeout just after spawning. `before_fuse`
+counts successful receives. The child can signal before the parent begins
+waiting. The latency distribution includes timeouts. Every setting runs the
+requested number of attempts after two warmups on the same pool, in fixed
+engine order. One-worker controls must wait out every timeout.
+The calibration compares 200,000 OS yields, 200,000 async yields on one task,
+and 500 ms of idle time for each pool at budget eight. Kernel entries,
+context switches and system CPU measure different things.
 
 ## Tokio and Rayon regression lab
 

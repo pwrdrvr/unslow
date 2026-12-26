@@ -86,7 +86,7 @@ def validate_row(row, profile, cpu, engine, jobs):
         require(int(row["polls"]) >= max(expected_spawns, sum(parts)), "invalid poll count")
 
 
-def validate_matrix(rows):
+def validate_matrix(rows, *, repeat=None, cpus=None, profiles=None, scale=None):
     require(rows, "empty experiment")
     seen, positions, checksums, scales = set(), set(), {}, set()
     for r in rows:
@@ -95,19 +95,24 @@ def validate_matrix(rows):
         require(profile in PROFILES and engine in ENGINES and min(trial, cpu, jobs) > 0,
                 "bad trial or profile")
         validate_row(r, profile, cpu, engine, jobs)
-        scale, extra = divmod(jobs, PROFILES[profile][1])
-        scales.add(scale)
+        multiplier, extra = divmod(jobs, PROFILES[profile][1])
+        scales.add(multiplier)
         require(not extra and len(scales) == 1, "unequal work scales")
         require(checksums.setdefault(profile, r["checksum"]) == r["checksum"], "unmatched result")
         key = profile, cpu, trial
         require((key, engine) not in seen and (key, position) not in positions, "duplicate trial")
         require(1 <= position <= len(ENGINES), "invalid run order")
+        require(engine_order(trial - 1)[position - 1] == engine, "wrong scheduler order")
         seen.add((key, engine))
         positions.add((key, position))
-    cpus = {int(r["budget"]) for r in rows}
+    budgets = {int(r["budget"]) for r in rows}
     last = max(int(r["trial"]) for r in rows)
-    require(len(seen) == len(checksums) * len(cpus) * last * len(ENGINES),
+    require(len(seen) == len(checksums) * len(budgets) * last * len(ENGINES),
             "incomplete engine, budget or trial set")
+    require(repeat is None or last == repeat, "unexpected trial count")
+    require(cpus is None or set(cpus) == budgets, "unexpected budgets")
+    require(profiles is None or set(profiles) == set(checksums), "unexpected profiles")
+    require(scale is None or {scale} == scales, "unexpected job scale")
 
 
 def engine_order(trial):
@@ -117,9 +122,9 @@ def engine_order(trial):
     return order[::-1] if trial // len(ENGINES) % 2 else order
 
 
-def summarize(rows):
-    validate_matrix(rows)
-    print("profile   cpu engine   ns/job   Mjob/s  p99 us p999 us   csw   edges resumes  moves")
+def summarize(rows, **plan):
+    validate_matrix(rows, **plan)
+    print("profile   cpu engine CPU ns/job Mjob/s  p99 us p999 us   csw   edges resumes  moves")
     for profile in dict.fromkeys(r["profile"] for r in rows):
         group = [r for r in rows if r["profile"] == profile]
         for cpu in sorted(set(r["budget"] for r in group), key=int):
@@ -172,22 +177,27 @@ def collect(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="target/release/examples/compare")
-    parser.add_argument("--profiles", nargs="+", default=list(PROFILES), choices=PROFILES)
-    parser.add_argument("--cpus", type=int, nargs="+", default=[1, 4, 8])
-    parser.add_argument("--repeat", type=int, default=3)
-    parser.add_argument("--scale", type=int, default=1)
+    parser.add_argument("--profiles", nargs="+", choices=PROFILES)
+    parser.add_argument("--cpus", type=int, nargs="+", help="CPU budgets (default 1 4 8)")
+    parser.add_argument("--repeat", type=int, help="trial count (default 6, all scheduler orders)")
+    parser.add_argument("--scale", type=int, help="job multiplier (default 1)")
     parser.add_argument("--out", type=Path, default=Path("results.csv"))
     parser.add_argument("--summary", type=Path, help="summarize an existing CSV without running tests")
     args = parser.parse_args()
     if args.summary:
         with args.summary.open(newline="") as data:
-            summarize(list(csv.DictReader(data)))
+            rows = list(csv.DictReader(data))
     else:
+        args.repeat = 6 if args.repeat is None else args.repeat
+        args.scale = 1 if args.scale is None else args.scale
+        args.profiles = args.profiles or list(PROFILES)
+        args.cpus = args.cpus or [1, 4, 8]
         if min([args.repeat, args.scale, *args.cpus]) < 1:
             parser.error("repeat, scale and cpus must be positive")
         if any(len(set(seq)) != len(seq) for seq in (args.cpus, args.profiles)):
             parser.error("budgets and profiles must be unique")
-        summarize(collect(args))
+        rows = collect(args)
+    summarize(rows, repeat=args.repeat, cpus=args.cpus, profiles=args.profiles, scale=args.scale)
 
 
 if __name__ == "__main__":

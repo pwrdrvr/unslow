@@ -101,7 +101,6 @@ fn main() -> std::io::Result<()> {
         "engine,budget,workers,rounds,fuse_ms,before_fuse,different_worker,p50_ns,p95_ns,p99_ns,max_ns,moves,handoffs,batches,checks,user_us,sys_us,switches,mach_calls,unix_calls"
     );
     for budget in [1, 2, 4, 8] {
-        let n = if budget == 1 { rounds.min(5) } else { rounds };
         {
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(budget)
@@ -110,7 +109,7 @@ fn main() -> std::io::Result<()> {
                 "tokio",
                 budget,
                 budget,
-                n,
+                rounds,
                 |r| rt.block_on(stock::run(r)),
                 || None,
             );
@@ -124,7 +123,7 @@ fn main() -> std::io::Result<()> {
                 engine,
                 budget,
                 factor * budget,
-                if factor == 1 { n } else { rounds },
+                rounds,
                 |r| rt.block_on(local::run(r)),
                 || Some(rt.metrics()),
             );

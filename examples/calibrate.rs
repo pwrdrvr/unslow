@@ -77,21 +77,33 @@ fn main() -> std::io::Result<()> {
             .unwrap()
         });
     }
-    // Include the coordinator and all 32 workers in the idle measurement.
-    let rt = Builder::new_multi_thread()
-        .cpu_budget(8)
-        .threads_per_cpu(4)
-        .build()?;
-    rt.block_on(rt.spawn(async {})).unwrap();
-    std::thread::sleep(Duration::from_millis(50));
-    let before = rt.metrics();
-    measure("unslow4_idle_8", 0, || {
+    // Use the same quiet interval for all pools. Count process CPU including
+    // the calling thread, all workers and any coordinator.
+    let idle = || {
         std::thread::sleep(Duration::from_millis(500));
         0
-    });
-    let after = rt.metrics();
-    assert_eq!(before.polls, after.polls);
-    assert_eq!(before.coordinator_checks, after.coordinator_checks);
-    assert_eq!(after.queued + after.in_poll, 0);
+    };
+    {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(8)
+            .build()?;
+        rt.block_on(rt.spawn(async {})).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        measure("tokio_idle_8", 0, idle);
+    }
+    for factor in [1, 4] {
+        let rt = Builder::new_multi_thread()
+            .cpu_budget(8)
+            .threads_per_cpu(factor)
+            .build()?;
+        rt.block_on(rt.spawn(async {})).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let before = rt.metrics();
+        measure(&format!("unslow{factor}_idle_8"), 0, idle);
+        let after = rt.metrics();
+        assert_eq!(before.polls, after.polls);
+        assert_eq!(before.coordinator_checks, after.coordinator_checks);
+        assert_eq!(after.queued + after.in_poll, 0);
+    }
     Ok(())
 }

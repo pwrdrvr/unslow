@@ -41,6 +41,17 @@ class TestComparisons(unittest.TestCase):
         self.assertEqual(orders, set(itertools.permutations(bench.ENGINES)))
         self.assertEqual(bench.engine_order(0), bench.engine_order(6))
 
+    def test_check_complete_plan_even_if_every_arm_omits_a_trial(self):
+        plan = dict(repeat=3, cpus=[2], profiles=["chain", "fanout", "yield", "inject"], scale=1)
+        bench.validate_matrix(self.rows, **plan)
+        for changes in [dict(repeat=4), dict(cpus=[1, 2]), dict(profiles=["chain"]), dict(scale=2)]:
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                bench.validate_matrix(self.rows, **(plan | changes))
+        for row in self.rows:
+            row["position"] = str(4 - int(row["position"]))
+        with self.assertRaisesRegex(ValueError, "order"):
+            bench.validate_matrix(self.rows)
+
     def test_ticks_omitted_when_unavailable(self):
         empty = {"host_ticks": "", "steal_ticks": ""}
         self.assertEqual(bench.host_delta(None, (10, 5)), empty)
