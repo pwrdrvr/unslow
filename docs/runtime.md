@@ -165,12 +165,12 @@ protecting previously moved tasks from bouncing back.
 
 ## Optional single-owner I/O batching
 
-With the `tokio` feature, `enable_all()` starts a dedicated current-thread
+With the `tokio` feature, `enable_io()` or `enable_all()` starts a dedicated current-thread
 Tokio driver. By default it wakes workers immediately and goes straight
 back to servicing readiness. This can be expensive with one queue owner
 and many concurrent socket exchanges.
 
-`io_batching(true)` is opt-in. It takes effect only with a driver and one
+`io_batching(true)` is opt-in. It takes effect only with I/O enabled and one
 owner, including the case where more workers are parked as reserves.
 Worker notification is still immediate. When the driver thread itself
 wakes a task and the queue reaches 24 ready tasks, it records a
@@ -227,12 +227,24 @@ joining and cancellation transfer ownership of a task's data.
 
 ## Tokio boundary
 
-With the `tokio` feature and `enable_all()`, a separate current-thread Tokio
-runtime handles sockets and timers. Its context is entered by workers and
-the caller. A module using `use unslow as tokio;` resolves `tokio::spawn`
+With the `tokio` feature, `enable_io()` enables socket readiness and
+`enable_time()` enables timers. Calling both in either order is equivalent to
+`enable_all()`. The enabled services share one current-thread Tokio runtime
+on a separate thread. Workers and the caller of `block_on` enter its context.
+A module using `use unslow as tokio;` resolves `tokio::spawn`
 and `tokio::task::JoinSet` to Unslow. Dependency code already compiled
 against Tokio, and explicit `::tokio::spawn` in a crate using both, use
 Tokio's scheduler. A stock task blocking the driver can delay all its I/O.
+
+`Runtime::enter()` and `Handle::enter()` return an `EnterGuard` for
+synchronous setup. While that guard is alive, `Handle::current()` and
+free-standing `spawn` use the selected Unslow runtime. Entering a runtime
+with a driver also enters that driver's Tokio context. A bare runtime
+leaves the existing Tokio context untouched. Keep guards on the entering
+thread and drop them in reverse order. A worker re-entering its own
+runtime keeps its worker ID. Inside a different runtime it has no local
+worker ID, but still cannot call `block_on`. Dropping the guard restores
+the previous contexts, including during unwinding.
 
 `task::spawn_blocking`, `Runtime::spawn_blocking` and `Handle::spawn_blocking`
 use the driver's blocking pool, return Tokio handles and install an Unslow

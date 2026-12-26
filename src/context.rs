@@ -1,8 +1,11 @@
 use crate::runtime::Handle;
 use crate::scheduler::Core;
 use std::cell::{Cell, RefCell};
+use std::fmt;
 use std::future::Future;
+use std::marker::PhantomData;
 use std::pin::pin;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
@@ -11,6 +14,10 @@ use std::thread::{self, Thread};
 struct Current {
     handle: Handle,
     worker: Option<usize>,
+    // Retain the physical worker's identity across a temporary switch of
+    // runtimes, including A -> B -> A. A switch cannot make block_on safe.
+    physical: Option<(Arc<Core>, usize)>,
+    depth: usize,
     admission: Cell<Admission>,
 }
 
@@ -41,10 +48,14 @@ fn inspect<T>(f: impl FnOnce(&Current) -> T) -> Option<T> {
         .flatten()
 }
 
-/// Physical worker executing the current poll, or `None` outside a worker.
-/// IDs are zero-based and local to one runtime.
+/// Physical worker of the currently entered runtime, or `None` when this
+/// thread is not one of its workers. IDs are zero-based and runtime-local.
 pub fn worker_id() -> Option<usize> {
     inspect(|c| c.worker).flatten()
+}
+
+pub(crate) fn on_worker() -> bool {
+    inspect(|c| c.physical.is_some()).unwrap_or(false)
 }
 
 pub(crate) fn current() -> Option<Handle> {
@@ -53,30 +64,76 @@ pub(crate) fn current() -> Option<Handle> {
 
 pub(crate) fn local_worker(core: &Arc<Core>) -> Option<usize> {
     inspect(|c| {
-        if Arc::ptr_eq(&c.handle.core, core) {
-            c.worker
-        } else {
-            None
-        }
+        let (home, worker) = c.physical.as_ref()?;
+        Arc::ptr_eq(home, core).then_some(*worker)
     })
     .flatten()
 }
 
-pub(crate) fn enter<T>(handle: &Handle, worker: Option<usize>, f: impl FnOnce() -> T) -> T {
-    struct Reset(Option<Current>);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            CURRENT.replace(self.0.take());
+/// Restores the previous runtime on drop. Keep this guard on the entering
+/// thread and drop nested guards in reverse order. Dropping them out of
+/// order panics and can leave thread-local contexts installed.
+#[must_use = "keep the guard in scope while using the entered runtime"]
+pub struct EnterGuard<'a> {
+    previous: Option<Current>,
+    depth: usize,
+    #[cfg(feature = "tokio")]
+    _driver: Option<tokio::runtime::EnterGuard<'a>>,
+    _thread: PhantomData<Rc<&'a Handle>>,
+}
+
+impl fmt::Debug for EnterGuard<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnterGuard").finish_non_exhaustive()
+    }
+}
+
+impl Drop for EnterGuard<'_> {
+    fn drop(&mut self) {
+        let removed = CURRENT.try_with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.as_ref().map(|c| c.depth) != Some(self.depth) {
+                return None;
+            }
+            std::mem::replace(&mut *slot, self.previous.take())
+        });
+        if matches!(removed, Ok(None)) && !thread::panicking() {
+            panic!("runtime enter guards must be dropped in reverse order");
         }
     }
+}
 
+pub(crate) fn guard(handle: &Handle, worker: Option<usize>) -> EnterGuard<'_> {
     #[cfg(feature = "tokio")]
-    let _driver = handle.core.driver.as_ref().map(|h| h.enter());
-    let _reset = Reset(CURRENT.replace(Some(Current {
-        handle: handle.clone(),
-        worker,
-        admission: Cell::default(),
-    })));
+    let driver = handle.core.driver.as_ref().map(|h| h.enter());
+    let (previous, depth) = CURRENT.with_borrow_mut(|slot| {
+        let depth = slot.as_ref().map_or(1, |c| c.depth + 1);
+        let physical = worker
+            .map(|id| (handle.core.clone(), id))
+            .or_else(|| slot.as_ref()?.physical.clone());
+        let local = physical
+            .as_ref()
+            .and_then(|(home, id)| Arc::ptr_eq(home, &handle.core).then_some(*id));
+        let previous = slot.replace(Current {
+            handle: handle.clone(),
+            worker: local,
+            physical,
+            depth,
+            admission: Cell::default(),
+        });
+        (previous, depth)
+    });
+    EnterGuard {
+        previous,
+        depth,
+        #[cfg(feature = "tokio")]
+        _driver: driver,
+        _thread: PhantomData,
+    }
+}
+
+pub(crate) fn enter<T>(handle: &Handle, worker: Option<usize>, f: impl FnOnce() -> T) -> T {
+    let _guard = guard(handle, worker);
     f()
 }
 
@@ -129,10 +186,7 @@ impl Wake for Notify {
 /// installing a runtime. Use `Runtime::block_on` for a spawn and driver context.
 /// Panics if called on an Unslow worker.
 pub fn block_on<F: Future>(future: F) -> F::Output {
-    assert!(
-        worker_id().is_none(),
-        "cannot block_on from an Unslow worker"
-    );
+    assert!(!on_worker(), "cannot block_on from an Unslow worker");
     let notify = Arc::new(Notify {
         thread: thread::current(),
         ready: AtomicBool::new(false),

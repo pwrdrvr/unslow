@@ -75,10 +75,17 @@ sockets and timers. Code compiled against stock `::tokio::spawn`, including in
 third-party dependencies, still schedules on Tokio. Entering a driver context
 does not change that. Use an explicit builder instead of `#[tokio::main]`.
 
+With the `tokio` feature, choose `enable_time()` for timers alone,
+`enable_io()` for sockets alone, or `enable_all()` for both. To register a
+nonblocking socket from synchronous code, use a short scope such as
+`let stream = { let _guard = rt.enter(); tokio::net::TcpStream::from_std(socket)? };`.
+Both `Runtime::enter()` and `Handle::enter()` select the current Unslow
+runtime and its optional driver. Drop nested guards in reverse order.
+
 `tokio::task::JoinSet` under this alias uses Unslow tasks and a completion
 queue. Dropping it aborts unfinished tasks. `abort_all` leaves the results
 available to `join_next`, while `detach_all` lets the tasks finish independently.
-With `enable_all()`, `tokio::task::spawn_blocking` delegates to the driver's
+With either driver enabled, `tokio::task::spawn_blocking` delegates to the driver's
 blocking pool and returns a stock Tokio join handle. An alias-based spawn
 inside the closure submits back to Unslow. A started blocking closure cannot
 be interrupted by aborting its handle.

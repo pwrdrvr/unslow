@@ -1,6 +1,7 @@
 //! Runtime construction, submission, and observability.
 
 use crate::context;
+pub use crate::context::EnterGuard;
 use crate::scheduler::Core;
 #[cfg(feature = "tokio")]
 use crate::scheduler::IoGate;
@@ -22,6 +23,13 @@ pub(crate) struct Config {
     pub overload: usize,
 }
 
+#[cfg(feature = "tokio")]
+#[derive(Clone, Copy, Debug, Default)]
+struct Drivers {
+    io: bool,
+    time: bool,
+}
+
 /// Configure a worker pool. By default it has four workers per available CPU,
 /// one owner per CPU, and three parked reserves per owner.
 #[derive(Debug, Clone)]
@@ -36,7 +44,7 @@ pub struct Builder {
     cooldown: Duration,
     overload: usize,
     #[cfg(feature = "tokio")]
-    drivers: bool,
+    drivers: Drivers,
     #[cfg(feature = "tokio")]
     io_batching: bool,
 }
@@ -61,7 +69,7 @@ impl Builder {
             cooldown: Duration::from_millis(1),
             overload: 32,
             #[cfg(feature = "tokio")]
-            drivers: false,
+            drivers: Drivers::default(),
             #[cfg(feature = "tokio")]
             io_batching: false,
         }
@@ -133,14 +141,28 @@ impl Builder {
     pub fn enable_all(&mut self) -> &mut Self {
         #[cfg(feature = "tokio")]
         {
-            self.drivers = true;
+            self.enable_io().enable_time();
         }
+        self
+    }
+
+    /// Enable Tokio socket readiness. Timers require `enable_time` too.
+    #[cfg(feature = "tokio")]
+    pub fn enable_io(&mut self) -> &mut Self {
+        self.drivers.io = true;
+        self
+    }
+
+    /// Enable Tokio timers. Socket readiness requires `enable_io` too.
+    #[cfg(feature = "tokio")]
+    pub fn enable_time(&mut self) -> &mut Self {
+        self.drivers.time = true;
         self
     }
 
     /// Let a single owner drain a busy readiness queue between driver waits.
     ///
-    /// Off by default. Has an effect only with `enable_all()` and one queue
+    /// Off by default. Has an effect only with I/O enabled and one queue
     /// owner. Workers are notified immediately. When the driver itself wakes
     /// a task into a backlog of at least 24, it can request one 64 µs wait
     /// before reentering the reactor. This can reduce TCP wakeups but delay
@@ -194,12 +216,11 @@ impl Builder {
     pub fn build(&self) -> io::Result<Runtime> {
         let config = self.config()?;
         #[cfg(feature = "tokio")]
-        let gate = (self.drivers && self.io_batching && config.owners == 1)
+        let gate = (self.drivers.io && self.io_batching && config.owners == 1)
             .then(|| Arc::new(IoGate::default()));
         #[cfg(feature = "tokio")]
-        let driver = self
-            .drivers
-            .then(|| Driver::new(gate.clone()))
+        let driver = (self.drivers.io || self.drivers.time)
+            .then(|| Driver::new(self.drivers, gate.clone()))
             .transpose()?;
         let core = Core::new(
             config,
@@ -257,6 +278,22 @@ impl Runtime {
     /// Get a clonable submission handle.
     pub fn handle(&self) -> &Handle {
         &self.handle
+    }
+
+    /// Set the current runtime and its optional driver for this thread.
+    /// Drop nested guards in reverse order. See [`Handle::enter`].
+    ///
+    /// ```
+    /// let rt = unslow::Builder::new_multi_thread().worker_threads(1).build()?;
+    /// let job = {
+    ///     let _guard = rt.enter();
+    ///     unslow::spawn(async { 42 })
+    /// };
+    /// assert_eq!(rt.block_on(job).unwrap(), 42);
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn enter(&self) -> EnterGuard<'_> {
+        self.handle.enter()
     }
 
     /// Submit a blocking closure to the optional driver's blocking pool.
@@ -322,7 +359,7 @@ pub struct Handle {
 }
 
 impl Handle {
-    /// Submit to the Tokio blocking pool configured by `enable_all`. The
+    /// Submit to the Tokio blocking pool created with either driver. The
     /// closure may use `unslow::spawn` to send work back to this executor.
     /// Panics if this runtime was built without a driver.
     #[cfg(feature = "tokio")]
@@ -335,7 +372,7 @@ impl Handle {
         self.core
             .driver
             .as_ref()
-            .expect("spawn_blocking requires Builder::enable_all()")
+            .expect("spawn_blocking requires an enabled Tokio driver")
             .spawn_blocking(move || context::enter(&handle, None, f))
     }
     /// Get the current runtime handle. Panics outside a runtime context.
@@ -343,9 +380,21 @@ impl Handle {
         Self::try_current().expect("no current Unslow runtime")
     }
 
-    /// Get the current handle when called from a worker or `block_on`.
+    /// Get the current handle inside a worker, `block_on` or `enter`.
     pub fn try_current() -> Option<Self> {
         context::current()
+    }
+
+    /// Temporarily select this runtime for [`crate::spawn`] and enter its
+    /// Tokio context if it has a driver. This lets synchronous code register
+    /// a socket or create a timer. A runtime without a driver leaves any
+    /// surrounding Tokio context alone.
+    ///
+    /// Keep the guard on this thread and drop nested guards in reverse order.
+    /// Dropping them out of order panics. Entering another runtime from an
+    /// Unslow worker does not permit blocking that worker with `block_on`.
+    pub fn enter(&self) -> EnterGuard<'_> {
+        context::guard(self, None)
     }
 
     /// Submit from any thread. A closed runtime returns a cancelled join.
@@ -360,7 +409,7 @@ impl Handle {
     /// Run a possibly borrowed future on this thread. Panics on workers.
     pub fn block_on<F: Future>(&self, future: F) -> F::Output {
         assert!(
-            context::worker_id().is_none(),
+            !context::on_worker(),
             "cannot block_on from an Unslow worker"
         );
         context::enter(self, None, || context::block_on(future))
@@ -438,17 +487,23 @@ struct Driver {
 
 #[cfg(feature = "tokio")]
 impl Driver {
-    fn new(gate: Option<Arc<IoGate>>) -> io::Result<Self> {
+    fn new(drivers: Drivers, gate: Option<Arc<IoGate>>) -> io::Result<Self> {
         let (ready, receive) = std::sync::mpsc::sync_channel(1);
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let thread = thread::Builder::new()
             .name("unslow-io".into())
             .spawn(move || {
                 let mut builder = tokio::runtime::Builder::new_current_thread();
+                if drivers.io {
+                    builder.enable_io();
+                }
+                if drivers.time {
+                    builder.enable_time();
+                }
                 if let Some(gate) = gate {
                     builder.on_thread_park(move || gate.before_park());
                 }
-                match builder.enable_all().build() {
+                match builder.build() {
                     Ok(rt) => {
                         let _ = ready.send(Ok(rt.handle().clone()));
                         let _ = rt.block_on(stopped);
