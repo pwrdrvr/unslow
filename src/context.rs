@@ -18,7 +18,9 @@ struct Current {
     // runtimes, including A -> B -> A. A switch cannot make block_on safe.
     physical: Option<(Arc<Core>, usize)>,
     depth: usize,
-    admission: Cell<Admission>,
+    // Only a block_on caller has poll boundaries limiting a root burst.
+    // A synchronous guard can remain active across independent requests.
+    admission: Option<Cell<Admission>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -79,7 +81,7 @@ pub struct EnterGuard<'a> {
     depth: usize,
     #[cfg(feature = "tokio")]
     _driver: Option<tokio::runtime::EnterGuard<'a>>,
-    _thread: PhantomData<Rc<&'a Handle>>,
+    _thread: PhantomData<(&'a Handle, Rc<()>)>,
 }
 
 impl fmt::Debug for EnterGuard<'_> {
@@ -103,14 +105,21 @@ impl Drop for EnterGuard<'_> {
     }
 }
 
-pub(crate) fn guard(handle: &Handle, worker: Option<usize>) -> EnterGuard<'_> {
+pub(crate) enum Scope {
+    Worker(usize),
+    BlockOn,
+    Synchronous,
+}
+
+pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
     #[cfg(feature = "tokio")]
     let driver = handle.core.driver.as_ref().map(|h| h.enter());
     let (previous, depth) = CURRENT.with_borrow_mut(|slot| {
         let depth = slot.as_ref().map_or(1, |c| c.depth + 1);
-        let physical = worker
-            .map(|id| (handle.core.clone(), id))
-            .or_else(|| slot.as_ref()?.physical.clone());
+        let physical = match scope {
+            Scope::Worker(id) => Some((handle.core.clone(), id)),
+            _ => slot.as_ref().and_then(|c| c.physical.clone()),
+        };
         let local = physical
             .as_ref()
             .and_then(|(home, id)| Arc::ptr_eq(home, &handle.core).then_some(*id));
@@ -119,7 +128,7 @@ pub(crate) fn guard(handle: &Handle, worker: Option<usize>) -> EnterGuard<'_> {
             worker: local,
             physical,
             depth,
-            admission: Cell::default(),
+            admission: matches!(scope, Scope::BlockOn).then(Cell::default),
         });
         (previous, depth)
     });
@@ -132,20 +141,18 @@ pub(crate) fn guard(handle: &Handle, worker: Option<usize>) -> EnterGuard<'_> {
     }
 }
 
-pub(crate) fn enter<T>(handle: &Handle, worker: Option<usize>, f: impl FnOnce() -> T) -> T {
-    let _guard = guard(handle, worker);
-    f()
-}
-
 // Low-rate roots spread evenly. Once a caller has produced a full burst
 // without suspending, place small contiguous groups on the same owner.
 // Every item is published immediately, even if the caller then blocks.
 pub(crate) fn root_owner(core: &Core, next: impl Fn() -> usize) -> usize {
     inspect(|c| {
-        if c.worker.is_some() || !std::ptr::eq(Arc::as_ptr(&c.handle.core), core) {
+        let Some(admission) = &c.admission else {
+            return next();
+        };
+        if !std::ptr::eq(Arc::as_ptr(&c.handle.core), core) {
             return next();
         }
-        let mut a = c.admission.get();
+        let mut a = admission.get();
         if a.remaining == 0 {
             a.owner = next();
             if a.burst || a.issued >= core.config.overload {
@@ -155,7 +162,7 @@ pub(crate) fn root_owner(core: &Core, next: impl Fn() -> usize) -> usize {
             a.remaining -= 1;
         }
         a.issued = a.issued.saturating_add(1);
-        c.admission.set(a);
+        admission.set(a);
         a.owner
     })
     .unwrap_or_else(next)
@@ -196,10 +203,12 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
     loop {
         inspect(|c| {
-            c.admission.set(Admission {
-                burst: c.admission.get().issued >= c.handle.core.config.overload,
-                ..Admission::default()
-            });
+            if let Some(admission) = &c.admission {
+                admission.set(Admission {
+                    burst: admission.get().issued >= c.handle.core.config.overload,
+                    ..Admission::default()
+                });
+            }
         });
         if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
             return value;

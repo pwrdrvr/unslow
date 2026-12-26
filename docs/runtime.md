@@ -246,6 +246,11 @@ runtime keeps its worker ID. Inside a different runtime it has no local
 worker ID, but still cannot call `block_on`. Dropping the guard restores
 the previous contexts, including during unwinding.
 
+Synchronous entry has no poll boundary. External spawns made under a
+long-lived guard continue to cycle among owners. Only a root polled by
+`Runtime::block_on` or `Handle::block_on` can group successive external
+submissions into a burst.
+
 `task::spawn_blocking`, `Runtime::spawn_blocking` and `Handle::spawn_blocking`
 use the driver's blocking pool, return Tokio handles and install an Unslow
 submission context inside the closure. Runtime shutdown lets already-started

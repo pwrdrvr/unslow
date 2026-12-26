@@ -16,6 +16,32 @@ fn current_workers() -> usize {
 }
 
 #[test]
+fn long_lived_synchronous_entry_keeps_independent_roots_distributed() {
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .check_interval(std::time::Duration::from_secs(60))
+        .build()
+        .unwrap();
+    let _scope = rt.enter();
+    let (tx, rx) = std::sync::mpsc::channel();
+    // No block_on or root poll boundary between these requests. A synchronous
+    // reply makes the next request independent even across a long-lived guard.
+    for i in 0..132 {
+        let tx = tx.clone();
+        let task = async move { tx.send(worker_id()).unwrap() };
+        let _task = if i % 2 == 0 {
+            tokio::spawn(task)
+        } else {
+            rt.handle().spawn(task)
+        };
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(),
+            Some(i % 2)
+        );
+    }
+}
+
+#[test]
 fn synchronous_entry_routes_spawn_and_restores_after_unwind() {
     let outer = pool(1);
     let inner = pool(2);

@@ -1,7 +1,7 @@
 //! Runtime construction, submission, and observability.
 
-use crate::context;
 pub use crate::context::EnterGuard;
+use crate::context::{self, Scope};
 use crate::scheduler::Core;
 #[cfg(feature = "tokio")]
 use crate::scheduler::IoGate;
@@ -243,7 +243,8 @@ impl Builder {
             let thread = thread::Builder::new()
                 .name(format!("unslow-{worker}"))
                 .spawn(move || {
-                    context::enter(&handle, Some(worker), || handle.core.work(worker))
+                    let _guard = context::guard(&handle, Scope::Worker(worker));
+                    handle.core.work(worker)
                 })?;
             runtime.threads.push(thread);
         }
@@ -373,7 +374,10 @@ impl Handle {
             .driver
             .as_ref()
             .expect("spawn_blocking requires an enabled Tokio driver")
-            .spawn_blocking(move || context::enter(&handle, None, f))
+            .spawn_blocking(move || {
+                let _guard = handle.enter();
+                f()
+            })
     }
     /// Get the current runtime handle. Panics outside a runtime context.
     pub fn current() -> Self {
@@ -394,7 +398,7 @@ impl Handle {
     /// Dropping them out of order panics. Entering another runtime from an
     /// Unslow worker does not permit blocking that worker with `block_on`.
     pub fn enter(&self) -> EnterGuard<'_> {
-        context::guard(self, None)
+        context::guard(self, Scope::Synchronous)
     }
 
     /// Submit from any thread. A closed runtime returns a cancelled join.
@@ -412,7 +416,8 @@ impl Handle {
             !context::on_worker(),
             "cannot block_on from an Unslow worker"
         );
-        context::enter(self, None, || context::block_on(future))
+        let _guard = context::guard(self, Scope::BlockOn);
+        context::block_on(future)
     }
 
     /// Collect a snapshot. Each owner is sampled independently.
