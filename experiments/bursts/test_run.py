@@ -10,10 +10,14 @@ import unittest
 
 import arrival
 import boundaries
+import comparison
 import confirm
+import interval
 import lease
 import report
 import run
+import splits
+import results
 
 
 class PairedStudy(unittest.TestCase):
@@ -84,6 +88,59 @@ class PairedStudy(unittest.TestCase):
             self.assertEqual(int(row["iterations"]), 0 if "idle" in row["case"] else 200000)
             self.assertEqual(int(row["switches"]), int(row["voluntary"]) +
                              int(row["involuntary"]))
+
+    def test_release_comparison_and_traces(self):
+        root = Path(__file__).parent
+        case = comparison.study()
+        csv_path = root / "comparison.csv"
+        manifest, medians, raw = report.read(csv_path, case)
+        self.assertEqual(len(medians), 318)
+        self.assertEqual(len(raw), 636)
+        self.assertEqual(manifest["inputs"], json.loads(
+            (root / "m2-wave.json").read_text())["inputs"])
+        with redirect_stdout(StringIO()) as buf:
+            report.report(csv_path, case)
+        self.assertEqual(buf.getvalue(), csv_path.with_suffix(".md").read_text())
+        with (root / "comparison-pinned.csv").open() as f:
+            pinned = list(csv.DictReader(f))
+        with redirect_stdout(StringIO()) as buf:
+            results.table(results.compare(pinned))
+        self.assertTrue((root / "comparison-pinned.md").read_text().endswith(buf.getvalue()))
+
+        profiles = {"chain", "fanout", "tiny128", "medium128", "heavy32",
+                    "heavy128", "heavy129", "skew"}
+        for version in ("before", "after"):
+            with (root / f"comparison-{version}-calls.csv").open() as f:
+                traces = list(csv.DictReader(f))
+            engines = ["unslow1", "unslow4"] + (["tokio"] if version == "before" else [])
+            keys = {(n, e) for n in profiles for e in engines}
+            self.assertEqual(len(traces), len(keys))
+            self.assertEqual({(r["profile"], r["engine"]) for r in traces}, keys)
+            for trace in traces:
+                pool = trace["engine"]
+                arm = "tokio" if pool == "tokio" else version
+                if arm == "tokio":
+                    pool = "unslow1"
+                original = raw[trace["profile"], 8, pool, "1"][arm]
+                for key in ("engine", "case", "budget", "jobs", "clients", "width",
+                            "rounds", "checksum"):
+                    self.assertEqual(trace[key], original[key])
+                self.assertGreaterEqual(int(trace["total"]), int(trace["futex"]))
+
+    def test_rejected_transfer_schedules(self):
+        for name in splits.ARMS:
+            with self.subTest(name=name):
+                groups = splits.read(name, Path(__file__).with_name(name + ".csv"))
+                self.assertEqual(len(groups), 90)
+                self.assertTrue(all(len(v) == 6 for v in groups.values()))
+
+    def test_active_coordinator_interval(self):
+        groups = interval.read(Path(__file__).with_name("interval.csv"))
+        self.assertEqual(len(groups), 18)
+        self.assertTrue(all(len(v) == 6 for v in groups.values()))
+        with Path(__file__).with_name("interval-preflight.csv").open() as f:
+            for item, row in zip(interval.plan(False), csv.DictReader(f), strict=True):
+                interval.validate(row, item)
 
     def test_confirmation_and_lease_schedules(self):
         for name, module in (("lease", lease), ("confirm", confirm)):

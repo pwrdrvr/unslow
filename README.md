@@ -17,8 +17,14 @@ request. The [adjacent-width comparison](experiments/bursts/BOUNDARIES.md)
 checks when it makes sense to share a group with idle workers. The
 [follow-up](experiments/bursts/INCREMENTAL.md) measures the costs of
 activating many helpers for one extra item. A [300-triple test](experiments/bursts/FRESH.md)
-checks how often a new request hits a long wait. Use the included
-workloads to check your mix.
+checks how often a new request hits a long wait.
+
+The [comparison at `5ac68ac`](experiments/bursts/RELEASE.md) includes the
+driver bridge and separate CPU affinity controls. With four or eight CPUs
+Unslow improved chain CPU and throughput. At one CPU the chain win
+disappeared. See [transfer size and sampling interval](experiments/bursts/TUNING.md)
+for the CPU cost of waking helpers and the effect on rescue time.
+Use the included workloads to check your mix.
 
 ## Try it
 

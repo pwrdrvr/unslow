@@ -1,0 +1,15 @@
+{
+  "version": "5ac68ac41cb508f8886e7cc4dbc556df8305876f",
+  "sources": {
+    "compare": "a45e4ceff85d1399d91ca848fa2679d294504c9d98e5e9f5614b9118f269377c",
+    "rescue": "a46c58d7694ee4a166c304aa1cc032e43dce9ec1b255c66e6a2cf811a28967e4"
+  },
+  "binaries": {
+    "compare": "14070f8c2e5056f77d65d7af5d11bd8a46636ac4838af00f57a38fadfe16730a",
+    "rescue": "d2a6eb919431bbc8e2d01c9a307c5cb9fe7159c213c12742644e0a85ec493969"
+  },
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6\n",
+  "cpus": [
+    0
+  ]
+}

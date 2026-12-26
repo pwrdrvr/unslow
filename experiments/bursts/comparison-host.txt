@@ -1,0 +1,24 @@
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+binary: rustc
+commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
+commit-date: 2026-07-14
+host: x86_64-unknown-linux-gnu
+release: 1.97.1
+LLVM version: 22.1.6
+Linux 7.0.0-44-generic x86_64
+CPU(s):                                  8
+Model name:                              AMD EPYC
+Thread(s) per core:                      1
+Core(s) per socket:                      8
+Socket(s):                               1
+PRETTY_NAME="Ubuntu 24.04.4 LTS"
+strace -- version 6.8
+Available CPUs 0-7
+08a686f5a870690e20b609718d38fa2b50413c009d5ed13ee95c1c5ab47dcffe  scripts/bench.py
+ff00a749abb7099ae36cfb41f1203ca5b89e060afa50e4928718dd14cf13bb08  scripts/inspect_linux.py
+88a484c3c7b49e797ef666ae86e2e9119bf16721a83c6e9b6735fe2bd3aa9418  scripts/inspect_native.py
+951e91c7dc30e1ddd4ba9167bf11865cec8d9b9283a244f209c63df2ea726efd  experiments/bursts/run.py
+51aca58ed4a46e3af3cedbc9444456aa33e080505e941b5c9a0bcb36db3c600e  experiments/bursts/report.py
+5efe5a631ffa971265971832fd3cb59319bbe91ca7a8c7be4b926203431e1563  experiments/bursts/trace.py
+5063584d0cd648255098079b294120f6030f5fd0dc84f41542494053beb9a487  experiments/bursts/boundaries.py
+b264359af07fd86a22f9204529fe8ebd772d7d41a7ff84c5c71568ef9c7e3ad9  experiments/bursts/comparison.py

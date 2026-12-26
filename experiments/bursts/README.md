@@ -1,5 +1,10 @@
 # When one parent has enough work for the whole pool
 
+The [runtime comparison](RELEASE.md) checks the original cross-host
+scheduler and the later driver-context revision against stock Tokio.
+It includes separate Linux CPU affinity controls. [Tuning experiments](TUNING.md)
+vary the size and timing of transfers and the coordinator interval.
+
 Measured sharing recovered parallelism for costly siblings. It also exposed
 a tail problem between independent requests, and a sharp change at 129
 children. The [adjacent-width study](BOUNDARIES.md) follows that change

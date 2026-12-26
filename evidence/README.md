@@ -11,6 +11,9 @@ before the TLS and shutdown fixes and subsequent scheduling work. Use a
 current build for applications. The historical checkout is useful for
 reproduction. See the [runtime design](../docs/runtime.md) for current policy.
 
+- [Later runtime comparison](../experiments/bursts/RELEASE.md) checks
+  `5ac68ac` against the historical version and Tokio with matched jobs
+  and separate Linux CPU affinity controls.
 - [CPU-affinity results](pinned.md) give all the per-host medians at 1, 4 and 8 CPUs.
 - [Unrestricted results](unrestricted.md) keep the same worker budgets and
   allow the OS to schedule extra threads on any guest CPU.
