@@ -16,13 +16,13 @@ On an ordinary host use a quiet machine. Separate build time from trials.
 ## Quick start
 
 Run from `regression/`. A smoke pass checks results and process plumbing.
-Use a fresh output filename for each run.
+Put the output filename before list arguments such as `--workers`. Use a fresh file for each run.
 
 ```sh
 python3 -B -m unittest
 cargo test --locked
 python3 -B run.py --smoke --workers 4 --plan
-python3 -B run.py --build --smoke --workers 4 runs/smoke.jsonl
+python3 -B run.py runs/smoke.jsonl --build --smoke --workers 4
 python3 -B report.py --compact runs/smoke.jsonl
 ```
 
@@ -71,14 +71,14 @@ use rayon::prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
 
-let cpu = CpuLanes::new(4, Placement::Spare { width: 1 })?;
-let rt = unslow_regression::locality(4, 1);
-let answer = rt.block_on(cpu.call(7, || {
-    let values = vec![10_u64, 11, 21];
-    values.par_iter().sum::<u64>()
-}));
-assert_eq!(answer, 42);
-Ok(())
+    let cpu = CpuLanes::new(4, Placement::Spare { width: 1 })?;
+    let rt = unslow_regression::locality(4, 1);
+    let answer = rt.block_on(cpu.call(7, || {
+        let values = vec![10_u64, 11, 21];
+        values.par_iter().sum::<u64>()
+    }));
+    assert_eq!(answer, 42);
+    Ok(())
 }
 ```
 

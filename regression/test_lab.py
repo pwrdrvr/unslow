@@ -1,5 +1,8 @@
 import json
 from pathlib import Path
+import shlex
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -28,6 +31,17 @@ def fixture():
 
 
 class TestLab(unittest.TestCase):
+    def test_documented_commands_parse(self):
+        root = Path(__file__).parent
+        doc = (root / "README.md").read_text().replace(chr(92) + "\n", " ")
+        commands = [shlex.split(line) for line in doc.splitlines()
+                    if line.startswith("python3 -B run.py")]
+        self.assertGreaterEqual(len(commands), 4)
+        for _, *args in commands:
+            # --plan exercises all argument and workload checks without building.
+            subprocess.run([sys.executable, *args, "--plan"], cwd=root, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
     def test_inventory(self):
         self.assertEqual([len(SUITES[s]) for s in ("probe", "backlog", "rayon")], [35, 8, 35])
         self.assertEqual(expected("probe", "tiny", 4, 7), (22, 22, 0))
