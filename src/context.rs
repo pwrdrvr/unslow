@@ -26,8 +26,10 @@ struct Current {
 #[derive(Clone)]
 enum Physical {
     External,
+    Root,
     Caller,
     Worker(Arc<Core>, usize),
+    Helper(Arc<Core>, usize),
     #[cfg(feature = "tokio")]
     Driver,
 }
@@ -35,7 +37,7 @@ enum Physical {
 impl Physical {
     fn worker(&self, core: &Arc<Core>) -> Option<usize> {
         match self {
-            Self::Worker(home, id) if Arc::ptr_eq(home, core) => Some(*id),
+            Self::Worker(home, id) | Self::Helper(home, id) if Arc::ptr_eq(home, core) => Some(*id),
             _ => None,
         }
     }
@@ -83,13 +85,17 @@ pub(crate) fn local_worker(core: &Arc<Core>) -> Option<usize> {
     inspect(|c| c.physical.worker(core)).flatten()
 }
 
+pub(crate) fn on_worker(core: *const Core) -> bool {
+    inspect(|c| matches!(&c.physical, Physical::Worker(home, _) | Physical::Helper(home, _) if Arc::as_ptr(home) == core))
+        .unwrap_or(false)
+}
+
 /// Restores the previous runtime on drop. Keep this guard on the entering
 /// thread and drop nested guards in reverse order. Dropping them out of
 /// order panics and can leave thread-local contexts installed.
 #[must_use = "keep the guard in scope while using the entered runtime"]
 pub struct EnterGuard<'a> {
-    previous: Option<Current>,
-    depth: usize,
+    _restore: Restore,
     #[cfg(feature = "tokio")]
     _driver: Option<tokio::runtime::EnterGuard<'a>>,
     _thread: PhantomData<(&'a Handle, Rc<()>)>,
@@ -101,7 +107,14 @@ impl fmt::Debug for EnterGuard<'_> {
     }
 }
 
-impl Drop for EnterGuard<'_> {
+// The guard owns the previous contexts. Restoring them does not borrow
+// the entered runtime, which may already have been shut down.
+struct Restore {
+    previous: Option<Current>,
+    depth: usize,
+}
+
+impl Drop for Restore {
     fn drop(&mut self) {
         let removed = CURRENT.try_with(|slot| {
             let mut slot = slot.borrow_mut();
@@ -118,6 +131,8 @@ impl Drop for EnterGuard<'_> {
 
 pub(crate) enum Scope {
     Worker(usize),
+    Helper(usize),
+    Blocking,
     Caller,
     #[cfg(feature = "tokio")]
     Driver,
@@ -132,6 +147,9 @@ pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
         let depth = slot.as_ref().map_or(1, |c| c.depth + 1);
         let physical = match scope {
             Scope::Worker(id) => Physical::Worker(handle.core.clone(), id),
+            Scope::Helper(id) => Physical::Helper(handle.core.clone(), id),
+            Scope::Blocking => Physical::External,
+            Scope::BlockOn => Physical::Root,
             Scope::Caller => Physical::Caller,
             #[cfg(feature = "tokio")]
             Scope::Driver => Physical::Driver,
@@ -149,12 +167,34 @@ pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
         (previous, depth)
     });
     EnterGuard {
-        previous,
-        depth,
+        _restore: Restore { previous, depth },
         #[cfg(feature = "tokio")]
         _driver: driver,
         _thread: PhantomData,
     }
+}
+
+#[track_caller]
+pub(crate) fn block_in_place<F: FnOnce() -> R, R>(f: F) -> R {
+    // A different runtime might have been entered on top of the physical
+    // worker. Keep that submission context while lending the actual home.
+    let Some((physical, handle)) = inspect(|c| (c.physical.clone(), c.handle.clone())) else {
+        return f();
+    };
+    let _loan = match physical {
+        Physical::External => return f(),
+        Physical::Root => None,
+        Physical::Worker(home, index) if home.config.workers > 0 => home.lend(index, false),
+        Physical::Helper(home, index) => home.lend(index, true),
+        _ => panic!("block_in_place requires a multi-thread worker or an external thread"),
+    };
+    let _permit = guard(&handle, Scope::Blocking);
+    // Also suspend the entered Tokio budget and its blocking-context check.
+    // This does not move an Unslow task onto a Tokio worker.
+    #[cfg(feature = "tokio")]
+    return tokio::task::block_in_place(f);
+    #[cfg(not(feature = "tokio"))]
+    f()
 }
 
 // Low-rate roots spread evenly. Once a caller has produced a full burst
@@ -185,6 +225,7 @@ pub(crate) fn root_owner(core: &Core, next: impl Fn() -> usize) -> usize {
 }
 
 // Avoid a contended reference-count operation on every nested spawn.
+#[track_caller]
 pub(crate) fn with_current<T>(f: impl FnOnce(&Handle, Option<usize>) -> T) -> T {
     inspect(|c| f(&c.handle, c.worker)).expect("unslow::spawn requires an Unslow runtime context")
 }
@@ -205,10 +246,11 @@ impl Wake for Notify {
     }
 }
 
+#[track_caller]
 pub(crate) fn assert_can_block() {
     assert!(
         inspect(|c| matches!(c.physical, Physical::External)).unwrap_or(true),
-        "cannot block_on from an Unslow worker or driver or current-thread root"
+        "Cannot start a runtime from within a runtime. This happens because a function (like `block_on`) attempted to block the current thread while the thread is being used to drive asynchronous tasks. If you are in an async function, use `.await` on the future instead of blocking on it."
     );
 }
 
@@ -217,6 +259,36 @@ pub(crate) fn assert_can_block() {
 /// Panics inside a current-thread runtime, on a worker or on a Tokio driver.
 pub fn block_on<F: Future>(future: F) -> F::Output {
     assert_can_block();
+    wait(future)
+}
+
+#[track_caller]
+pub(crate) fn root<F: Future>(handle: &Handle, future: F) -> F::Output {
+    assert_can_block();
+    let _guard = guard(handle, Scope::BlockOn);
+    #[cfg(feature = "tokio")]
+    if let Some(driver) = &handle.core.driver {
+        let mut future = pin!(future);
+        return driver.block_on(std::future::poll_fn(|cx| {
+            begin_turn();
+            future.as_mut().poll(cx)
+        }));
+    }
+    wait(future)
+}
+
+fn begin_turn() {
+    inspect(|c| {
+        if let Some(admission) = &c.admission {
+            admission.set(Admission {
+                burst: admission.get().issued >= c.handle.core.config.overload,
+                ..Admission::default()
+            });
+        }
+    });
+}
+
+fn wait<F: Future>(future: F) -> F::Output {
     let notify = Arc::new(Notify {
         thread: thread::current(),
         ready: AtomicBool::new(false),
@@ -225,14 +297,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     let mut context = Context::from_waker(&waker);
     let mut future = pin!(future);
     loop {
-        inspect(|c| {
-            if let Some(admission) = &c.admission {
-                admission.set(Admission {
-                    burst: admission.get().issued >= c.handle.core.config.overload,
-                    ..Admission::default()
-                });
-            }
-        });
+        begin_turn();
         if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
             return value;
         }

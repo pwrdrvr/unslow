@@ -1,7 +1,9 @@
+mod blocking;
 mod burst;
 pub(crate) mod current_thread;
 #[cfg(feature = "tokio")]
 mod io_batch;
+mod metrics;
 #[cfg(feature = "tokio")]
 pub(crate) use io_batch::IoGate;
 
@@ -15,6 +17,7 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 pub(crate) struct Core {
+    pub(crate) id: crate::runtime::Id,
     pub config: Config,
     lanes: Vec<Arc<Lane>>,
     next: AtomicUsize,
@@ -22,6 +25,8 @@ pub(crate) struct Core {
     watch: Arc<Watch>,
     #[cfg(feature = "tokio")]
     pub driver: Option<tokio::runtime::Handle>,
+    #[cfg(feature = "tokio")]
+    blocking: Mutex<Option<tokio::runtime::Runtime>>,
 }
 
 // Prevent adjacent owners sharing a cache line with another Arc's header.
@@ -36,6 +41,7 @@ pub(crate) struct Lane {
     pending: AtomicBool,
     completed: AtomicU64,
     signals: Vec<Condvar>,
+    helper_ready: Condvar,
 }
 
 // External submitters only append. The owner swaps in an empty buffer,
@@ -126,6 +132,7 @@ struct Queue {
     batch: Vec<Job>,
     fifo: VecDeque<Ready>,
     hot: Option<Ready>,
+    fifo_only: bool,
     streak: u8,
     // Only the designated driver may dequeue. A superseded driver can finish
     // its current poll, then it parks without consuming another item.
@@ -148,6 +155,9 @@ struct Queue {
     #[cfg(feature = "tokio")]
     io: Option<Box<io_batch::Batch>>,
     stats: Metrics,
+    workers: Box<[metrics::Worker]>,
+    remote_wakes: u64,
+    helpers: Option<Box<blocking::Helpers>>,
 }
 
 impl Queue {
@@ -174,7 +184,7 @@ impl Queue {
 
     fn push(&mut self, mut ready: Ready, hot: bool) {
         ready.epoch = self.epoch;
-        if hot {
+        if hot && !self.fifo_only {
             if let Some(old) = self.hot.replace(ready) {
                 self.fifo.push_back(old);
             }
@@ -363,6 +373,9 @@ impl Lane {
     }
 
     fn start(&self, q: &mut Queue) {
+        if q.needs_helper() {
+            self.helper_ready.notify_one();
+        }
         if !q.active {
             q.active = true;
             if self.monitored() {
@@ -392,6 +405,12 @@ impl Lane {
             return;
         }
         let placed = self.id + self.stride * q.driver;
+        if crate::context::on_worker(self.core.as_ptr()) {
+            let driver = q.driver;
+            q.workers[driver].scheduled += 1;
+        } else {
+            q.remote_wakes += 1;
+        }
         q.push(
             Ready {
                 task,
@@ -464,6 +483,8 @@ impl Lane {
                 return None;
             }
             let placed = (self.id + self.stride * q.driver) as u32;
+            let driver = q.driver;
+            q.workers[driver].scheduled += 1;
             q.push(
                 Ready {
                     task,
@@ -497,6 +518,7 @@ impl Lane {
                 if let Some(ready) = q.pop() {
                     q.driver_polling = true;
                     q.stats.polls += 1;
+                    q.workers[slot].dispatch();
                     if ready.placed as usize != worker {
                         match ready.moved.unwrap_or(Reason::Stall) {
                             Reason::Overload => q.stats.overload_moves += 1,
@@ -519,9 +541,11 @@ impl Lane {
                 }
             }
             q.stats.parks += 1;
+            q.workers[slot].park();
             q = self.signals[slot]
                 .wait(q)
                 .unwrap_or_else(|e| e.into_inner());
+            q.workers[slot].wake();
         }
     }
 }
@@ -550,13 +574,16 @@ impl Core {
                         pending: AtomicBool::new(false),
                         queue: Mutex::new(Queue {
                             superseded: vec![false; width],
+                            workers: (0..width).map(|_| metrics::Worker::default()).collect(),
                             ..Default::default()
                         }),
                         signals: (0..width).map(|_| Condvar::new()).collect(),
+                        helper_ready: Condvar::new(),
                     })
                 })
                 .collect();
             Core {
+                id: crate::runtime::Id::next(),
                 config,
                 lanes,
                 watch,
@@ -564,8 +591,29 @@ impl Core {
                 stopping: AtomicBool::new(false),
                 #[cfg(feature = "tokio")]
                 driver,
+                #[cfg(feature = "tokio")]
+                blocking: Mutex::new(None),
             }
         })
+    }
+
+    // Without an I/O driver, only explicit blocking submissions require a
+    // Tokio pool. Serialize first use with shutdown and never start a thread
+    // or drop a user's closure while holding this lock.
+    #[cfg(feature = "tokio")]
+    pub(crate) fn blocking_pool(&self) -> Option<tokio::runtime::Handle> {
+        let mut pool = lock(&self.blocking);
+        if self.stopping.load(Acquire) {
+            return None;
+        }
+        let rt = pool.get_or_insert_with(|| {
+            let mut builder = tokio::runtime::Builder::new_current_thread();
+            if let Some(n) = self.config.max_blocking {
+                builder.max_blocking_threads(n);
+            }
+            builder.build().expect("unable to create the blocking pool")
+        });
+        Some(rt.handle().clone())
     }
 
     pub fn submit<F>(&self, worker: Option<usize>, future: F) -> Result<JoinHandle<F::Output>, F>
@@ -603,6 +651,8 @@ impl Core {
         );
         q.stats.spawns += 1;
         q.stats.nested_spawns += 1;
+        let driver = q.driver;
+        q.workers[driver].scheduled += 1;
         lane.start(&mut q);
         let depth = q.depth();
         if self.config.owners > 1
@@ -645,12 +695,42 @@ impl Core {
         true
     }
 
+    // Tokio resources (including a ready socket, semaphore or channel) rely
+    // on a per-poll cooperative budget. Enter the handle once, keeping the
+    // actual queue, task waker, poll and park entirely on this caller. The
+    // outer waker signals only this thread's cached parker between turns.
+    // It is never stored in a task or used as an idle wakeup mechanism.
+    fn drive<T>(&self, mut turn: impl FnMut() -> std::task::Poll<T>) -> T {
+        #[cfg(feature = "tokio")]
+        if let Some(driver) = &self.driver {
+            return driver.block_on(std::future::poll_fn(|cx| {
+                let poll = turn();
+                if poll.is_pending() {
+                    cx.waker().wake_by_ref();
+                }
+                poll
+            }));
+        }
+        loop {
+            if let std::task::Poll::Ready(output) = turn() {
+                return output;
+            }
+        }
+    }
+
     pub fn work(&self, worker: usize) {
         let lane = &self.lanes[worker % self.lanes.len()];
+        let slot = worker / self.lanes.len();
+        lock(&lane.queue).workers[slot].thread = Some(std::thread::current().id());
         let mut yielded = None;
-        while let Some(task) = lane.next(worker, self, yielded.take()) {
+        self.drive(|| {
+            let Some(task) = lane.next(worker, self, yielded.take()) else {
+                return std::task::Poll::Ready(());
+            };
             yielded = task.run(lane.id);
-        }
+            std::task::Poll::Pending
+        });
+        lock(&lane.queue).workers[slot].finish();
     }
 
     pub fn metrics(&self) -> Metrics {
@@ -669,6 +749,10 @@ impl Core {
             m.live += accepted.saturating_sub(lane.completed.load(Relaxed)) as usize;
             m.in_poll +=
                 usize::from(q.driver_polling) + q.superseded.iter().filter(|&&x| x).count();
+            if let Some(helpers) = &q.helpers {
+                m.in_poll += helpers.polling;
+                m.replacement_threads += helpers.threads.len();
+            }
             m.spawns += accepted;
             m.nested_spawns += q.stats.nested_spawns;
             m.polls += q.stats.polls;
@@ -694,6 +778,8 @@ impl Core {
             let _guard = lock(&self.watch.idle);
             self.watch.signal.notify_one();
         }
+        #[cfg(feature = "tokio")]
+        let blocking = lock(&self.blocking).take();
         // First detach every queue. A destructor may wake tasks on another
         // lane, and must never run under a queue lock or before the cutoff.
         let mut detached = Vec::with_capacity(self.lanes.len());
@@ -709,7 +795,12 @@ impl Core {
             for signal in &lane.signals {
                 signal.notify_one();
             }
+            lane.helper_ready.notify_all();
             detached.push((live, fifo, hot));
+        }
+        #[cfg(feature = "tokio")]
+        if let Some(pool) = blocking {
+            pool.shutdown_background();
         }
         for (live, fifo, hot) in detached {
             // A queued task may never have suspended and entered the slab.

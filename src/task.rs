@@ -1,13 +1,36 @@
 //! Spawning, joining, cancellation, and cooperative yielding.
 
-mod join_set;
+mod identity;
+pub use identity::{Id, id, try_id};
+pub mod join_set;
 pub use join_set::JoinSet;
 
-/// Run blocking work on the entered Tokio driver's blocking pool. Requires
-/// feature `tokio` and a driver context (e.g. `Builder::enable_all`). The
-/// returned handle is Tokio's. Started closures cannot be forcibly aborted.
+/// Run a blocking closure on this thread while letting another thread
+/// drive pending siblings. The enclosing task remains in its current poll.
+///
+/// A worker first offers its lane to a reserve. If all are occupied the
+/// runtime can start a parked replacement for this explicit request.
+/// This does not move the closure, so it can borrow non-`Send` data. On an
+/// external thread the closure runs directly. Panics inside a current-thread
+/// scheduler or on the I/O driver. A long closure can hold up shutdown.
+#[track_caller]
+pub fn block_in_place<F: FnOnce() -> R, R>(f: F) -> R {
+    context::block_in_place(f)
+}
 #[cfg(feature = "tokio")]
-pub fn spawn_blocking<F, R>(f: F) -> tokio::task::JoinHandle<R>
+pub use tokio::task::{
+    LocalEnterGuard, LocalKey, Unconstrained, consume_budget, coop, futures, unconstrained,
+};
+
+#[cfg(feature = "tokio")]
+mod local;
+#[cfg(feature = "tokio")]
+pub use local::{LocalSet, spawn_local};
+
+/// Run work on the entered runtime's Tokio blocking pool. The
+/// returned handle preserves the task identity. Started closures cannot be forcibly aborted.
+#[cfg(feature = "tokio")]
+pub fn spawn_blocking<F, R>(f: F) -> JoinHandle<R>
 where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
@@ -30,6 +53,7 @@ use std::task::{Context, Poll, RawWaker, RawWakerVTable, Wake, Waker};
 
 /// Spawn on the current runtime, inheriting the polling worker's owner queue.
 /// Panics outside an Unslow runtime context. Use `Handle::spawn` from other threads.
+#[track_caller]
 pub fn spawn<F>(future: F) -> JoinHandle<F::Output>
 where
     F: Future + Send + 'static,
@@ -57,46 +81,88 @@ pub async fn yield_now() {
 type Panic = Box<dyn Any + Send + 'static>;
 
 /// Failure to produce a task result.
-pub struct JoinError(Option<Panic>);
+pub struct JoinError(Box<Failure>);
+
+// The success path carries only a pointer for the error case. Payloads may
+// be Send but not Sync. They are shared only for formatting.
+struct Failure {
+    id: Id,
+    panic: Option<std::sync::Mutex<Panic>>,
+}
 
 impl JoinError {
+    fn cancelled(id: Id) -> Self {
+        Self(Box::new(Failure { id, panic: None }))
+    }
+
+    fn panicked(id: Id, payload: Panic) -> Self {
+        Self(Box::new(Failure {
+            id,
+            panic: Some(std::sync::Mutex::new(payload)),
+        }))
+    }
+
+    #[cfg(feature = "tokio")]
+    fn driver(error: tokio::task::JoinError) -> Self {
+        let id = Id::driver(error.id());
+        match error.try_into_panic() {
+            Ok(payload) => Self::panicked(id, payload),
+            Err(_) => Self::cancelled(id),
+        }
+    }
+
+    /// ID of the task which failed.
+    pub fn id(&self) -> Id {
+        self.0.id
+    }
+
     /// The task was aborted or the runtime shut down.
     pub fn is_cancelled(&self) -> bool {
-        self.0.is_none()
+        self.0.panic.is_none()
     }
 
     /// The task panicked while polling or dropping its future.
     pub fn is_panic(&self) -> bool {
-        self.0.is_some()
+        self.0.panic.is_some()
     }
 
     /// Return the original panic payload. Panics for a cancelled task.
+    #[track_caller]
     pub fn into_panic(self) -> Panic {
-        self.0.expect("task did not panic")
+        self.try_into_panic().expect("task did not panic")
     }
 
     /// Extract a panic payload, returning the error unchanged for cancellation.
     pub fn try_into_panic(self) -> Result<Panic, Self> {
-        self.0.ok_or(Self(None))
+        match self.0.panic {
+            Some(p) => Ok(p.into_inner().unwrap_or_else(|e| e.into_inner())),
+            None => Err(self),
+        }
     }
 }
 
 impl fmt::Display for JoinError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.0 {
-            None => f.write_str("task cancelled"),
+        match &self.0.panic {
+            None => write!(f, "task {} was cancelled", self.id()),
             Some(p) => {
-                f.write_str("task panicked")?;
-                if let Some(msg) = p.downcast_ref::<&str>() {
-                    write!(f, " ({msg})")?;
-                } else if let Some(msg) = p.downcast_ref::<String>() {
-                    write!(f, " ({msg})")?;
+                write!(f, "task {} panicked", self.id())?;
+                // Avoid arbitrary format callbacks with the payload locked.
+                let msg = {
+                    let p = crate::lock(p);
+                    p.downcast_ref::<&str>()
+                        .map(|s| s.to_string())
+                        .or_else(|| p.downcast_ref::<String>().cloned())
+                };
+                if let Some(msg) = msg {
+                    write!(f, " with message \"{msg}\"")?;
                 }
                 Ok(())
             }
         }
     }
 }
+
 impl fmt::Debug for JoinError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
@@ -104,37 +170,100 @@ impl fmt::Debug for JoinError {
 }
 impl Error for JoinError {}
 
+impl From<JoinError> for std::io::Error {
+    fn from(error: JoinError) -> Self {
+        std::io::Error::other(if error.is_cancelled() {
+            "background task was cancelled"
+        } else {
+            "background task panicked"
+        })
+    }
+}
+
+enum Source<T> {
+    Owner(Arc<dyn Join<T>>),
+    #[cfg(feature = "tokio")]
+    Driver(tokio::task::JoinHandle<T>),
+    Rejected(Id),
+    Done(Id),
+}
+
 /// Awaiting a join handle yields the result or a `JoinError`. Dropping it
 /// detaches the task. A pending handle may safely be polled again after losing
 /// a `select!` race.
 #[must_use = "dropping the handle detaches the task"]
 pub struct JoinHandle<T> {
-    task: Option<Arc<dyn Join<T>>>,
-    consumed: bool,
+    task: Source<T>,
 }
 
+// The exclusive result slot survives a panic while cloning the waiter. The
+// join handle never exposes a mutable reference to the underlying future.
+impl<T> std::panic::UnwindSafe for JoinHandle<T> {}
+impl<T> std::panic::RefUnwindSafe for JoinHandle<T> {}
+
 impl<T> JoinHandle<T> {
+    #[cfg(feature = "tokio")]
+    pub(crate) fn driver(handle: tokio::task::JoinHandle<T>) -> Self {
+        Self {
+            task: Source::Driver(handle),
+        }
+    }
+
+    pub(crate) fn rejected<F>(value: F) -> Self {
+        let id = Id::next();
+        let _task = identity::enter(id);
+        // No scheduler lock or TLS borrow may span a user destructor.
+        isolate(|| drop(value));
+        Self {
+            task: Source::Rejected(Id::owner(id)),
+        }
+    }
+
+    /// ID of the spawned task. Remains available after joining.
+    pub fn id(&self) -> Id {
+        match &self.task {
+            Source::Owner(t) => Id::owner(t.id()),
+            #[cfg(feature = "tokio")]
+            Source::Driver(t) => Id::driver(t.id()),
+            Source::Rejected(id) | Source::Done(id) => *id,
+        }
+    }
+
     /// Request cancellation. A poll already in progress can finish first.
     pub fn abort(&self) {
-        if let Some(task) = &self.task {
-            task.clone().abort();
+        match &self.task {
+            Source::Owner(t) => t.clone().abort(),
+            #[cfg(feature = "tokio")]
+            Source::Driver(t) => t.abort(),
+            _ => {}
         }
     }
 
     /// Get a clonable cancellation handle with no access to the output.
     pub fn abort_handle(&self) -> AbortHandle {
-        AbortHandle(self.task.clone().map(|t| t as Arc<dyn Runnable>))
+        AbortHandle(match &self.task {
+            Source::Owner(t) => Abort::Owner(t.clone()),
+            #[cfg(feature = "tokio")]
+            Source::Driver(t) => Abort::Driver(t.abort_handle()),
+            Source::Rejected(id) | Source::Done(id) => Abort::Done(*id),
+        })
     }
 
     /// Whether the task has completed (including cancellation or panic).
     pub fn is_finished(&self) -> bool {
-        self.task.as_ref().is_none_or(|task| task.finished())
+        match &self.task {
+            Source::Owner(t) => t.finished(),
+            #[cfg(feature = "tokio")]
+            Source::Driver(t) => t.is_finished(),
+            _ => true,
+        }
     }
 }
 
 impl<T> fmt::Debug for JoinHandle<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("JoinHandle")
+            .field("id", &self.id())
             .field("finished", &self.is_finished())
             .finish()
     }
@@ -144,56 +273,92 @@ impl<T> Future for JoinHandle<T> {
     type Output = Result<T, JoinError>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        assert!(!self.consumed, "join handle polled after completion");
-        let result = match &self.task {
-            // SAFETY: the sole join handle is exclusively borrowed, and
-            // has not yet consumed its result.
-            Some(task) => std::task::ready!(unsafe { task.poll_result(cx) }),
-            None => Err(JoinError(None)),
+        let (id, result) = match &mut self.task {
+            Source::Owner(task) => {
+                // SAFETY: the sole join handle is exclusively borrowed, and
+                // has not yet consumed its result.
+                let value = std::task::ready!(unsafe { task.poll_result(cx) });
+                (Id::owner(task.id()), value)
+            }
+            #[cfg(feature = "tokio")]
+            Source::Driver(task) => {
+                let id = Id::driver(task.id());
+                let value = std::task::ready!(Pin::new(task).poll(cx));
+                (id, value.map_err(JoinError::driver))
+            }
+            Source::Rejected(id) => (*id, Err(JoinError::cancelled(*id))),
+            Source::Done(_) => panic!("join handle polled after completion"),
         };
-        self.consumed = true;
-        self.task = None;
+        self.task = Source::Done(id);
         Poll::Ready(result)
     }
 }
 
 impl<T> Drop for JoinHandle<T> {
     fn drop(&mut self) {
-        if let Some(task) = &self.task {
+        if let Source::Owner(task) = &self.task {
             // SAFETY: dropping the sole, unconsumed join handle.
             unsafe { task.detach() };
         }
     }
 }
 
-/// A non-owning right to cancel a task. Dropping this handle has no effect.
 #[derive(Clone)]
-pub struct AbortHandle(Option<Arc<dyn Runnable>>);
+enum Abort {
+    Owner(Arc<dyn Runnable>),
+    #[cfg(feature = "tokio")]
+    Driver(tokio::task::AbortHandle),
+    Done(Id),
+}
+
+/// A right to cancel a task. Dropping this handle has no effect.
+#[derive(Clone)]
+pub struct AbortHandle(Abort);
+
+impl fmt::Debug for AbortHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AbortHandle")
+            .field("id", &self.id())
+            .finish()
+    }
+}
 
 impl AbortHandle {
-    /// Request cancellation. A poll already in progress can finish first.
-    pub fn abort(&self) {
-        if let Some(task) = &self.0 {
-            task.clone().abort();
+    /// ID of the associated task.
+    pub fn id(&self) -> Id {
+        match &self.0 {
+            Abort::Owner(t) => Id::owner(t.id()),
+            #[cfg(feature = "tokio")]
+            Abort::Driver(t) => Id::driver(t.id()),
+            Abort::Done(id) => *id,
         }
     }
+
+    /// Request cancellation. A poll already in progress can finish first.
+    pub fn abort(&self) {
+        match &self.0 {
+            Abort::Owner(t) => t.clone().abort(),
+            #[cfg(feature = "tokio")]
+            Abort::Driver(t) => t.abort(),
+            Abort::Done(_) => {}
+        }
+    }
+
     /// Whether the task has completed.
     pub fn is_finished(&self) -> bool {
-        self.0.as_ref().is_none_or(|task| task.finished())
+        match &self.0 {
+            Abort::Owner(t) => t.finished(),
+            #[cfg(feature = "tokio")]
+            Abort::Driver(t) => t.is_finished(),
+            Abort::Done(_) => true,
+        }
     }
 }
 
 pub(crate) fn accepted_or_cancelled<F: Future>(
     submitted: Result<JoinHandle<F::Output>, F>,
 ) -> JoinHandle<F::Output> {
-    submitted.unwrap_or_else(|future| {
-        // No scheduler lock or TLS borrow may span a user destructor.
-        isolate(|| drop(future));
-        JoinHandle {
-            task: None,
-            consumed: false,
-        }
-    })
+    submitted.unwrap_or_else(JoinHandle::rejected)
 }
 
 pub(crate) type Job = Arc<dyn Runnable>;
@@ -204,6 +369,7 @@ pub(crate) trait Runnable: Send + Sync {
     fn abort(self: Arc<Self>);
     fn close(&self);
     fn finished(&self) -> bool;
+    fn id(&self) -> std::num::NonZeroU64;
 }
 
 trait Join<T>: Runnable {
@@ -317,6 +483,7 @@ const CANCEL: u8 = 4;
 const DONE: u8 = 8;
 
 struct Task<F: Future> {
+    id: std::num::NonZeroU64,
     state: AtomicU8,
     owner: AtomicUsize,
     home: Arc<Lane>,
@@ -337,6 +504,7 @@ where
     F::Output: Send + 'static,
 {
     let task = Arc::new(Task {
+        id: Id::next(),
         state: AtomicU8::new(NOTIFIED),
         owner: AtomicUsize::new(home.id),
         home: home.clone(),
@@ -349,8 +517,7 @@ where
         future: UnsafeCell::new(Some(future)),
     });
     let join = JoinHandle {
-        task: Some(task.clone()),
-        consumed: false,
+        task: Source::Owner(task.clone()),
     };
     (task, join)
 }
@@ -386,7 +553,10 @@ where
             unsafe { Pin::new_unchecked(&mut *self.future.get()) }.set(None);
         }));
         if let Err(payload) = dropped {
-            let old = std::mem::replace(&mut result, Err(JoinError(Some(payload))));
+            let old = std::mem::replace(
+                &mut result,
+                Err(JoinError::panicked(Id::owner(self.id), payload)),
+            );
             isolate(|| drop(old));
         }
         self.home.retire(self.key.load(Relaxed));
@@ -401,7 +571,7 @@ where
         let state = self.state.load(Acquire);
         if state == RUNNING && self.key.load(Relaxed) == usize::MAX {
             let Some(key) = self.home.retain(self.clone()) else {
-                self.finish(Err(JoinError(None)));
+                self.finish(Err(JoinError::cancelled(Id::owner(self.id))));
                 return None;
             };
             self.key.store(key, Relaxed);
@@ -424,7 +594,7 @@ where
         {
             Some(self)
         } else {
-            self.finish(Err(JoinError(None)));
+            self.finish(Err(JoinError::cancelled(Id::owner(self.id))));
             None
         }
     }
@@ -487,6 +657,7 @@ where
             }
             return None;
         }
+        let _current = identity::enter(self.id);
         self.owner.store(lane, Relaxed);
         let result = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: the successful CAS uniquely claimed RUNNING. Only the
@@ -502,7 +673,7 @@ where
         match result {
             Ok(Poll::Ready(value)) => self.finish(Ok(value)),
             Ok(Poll::Pending) => return self.suspend(),
-            Err(payload) => self.finish(Err(JoinError(Some(payload)))),
+            Err(payload) => self.finish(Err(JoinError::panicked(Id::owner(self.id), payload))),
         }
         None
     }
@@ -516,8 +687,13 @@ where
         // future. Only the first successful claimant can drop the future.
         let old = self.state.fetch_or(CANCEL | RUNNING, AcqRel);
         if old & (DONE | RUNNING) == 0 {
-            self.finish(Err(JoinError(None)));
+            let _current = identity::enter(self.id);
+            self.finish(Err(JoinError::cancelled(Id::owner(self.id))));
         }
+    }
+
+    fn id(&self) -> std::num::NonZeroU64 {
+        self.id
     }
 
     fn finished(&self) -> bool {
@@ -536,6 +712,7 @@ where
     }
 
     unsafe fn detach(&self) {
+        let _current = identity::enter(self.id);
         // SAFETY: forwarded exclusive JoinHandle access.
         unsafe { self.completion.detach() }
     }

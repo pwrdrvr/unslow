@@ -30,8 +30,10 @@ pub use context::{block_on, worker_id};
 pub use runtime::{Builder, Handle, Metrics, Runtime};
 pub use task::{JoinError, JoinHandle, spawn, yield_now};
 
+#[cfg(feature = "full")]
+pub use tokio::{fs, process, signal};
 #[cfg(feature = "tokio")]
-pub use tokio::{io, join, net, pin, select, sync, time, try_join};
+pub use tokio::{io, join, macros, main, net, pin, select, sync, task_local, test, time, try_join};
 
 use std::sync::{Mutex, MutexGuard};
 

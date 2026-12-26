@@ -1,16 +1,55 @@
 //! Runtime construction, submission, and observability.
 
 pub use crate::context::EnterGuard;
+#[cfg(all(feature = "tokio", tokio_unstable))]
+pub use tokio::runtime::UnhandledPanic;
+#[cfg(feature = "tokio")]
+pub use tokio::runtime::is_rt_shutdown_err;
+
 use crate::context::{self, Scope};
 use crate::scheduler::Core;
 #[cfg(feature = "tokio")]
 use crate::scheduler::IoGate;
 use crate::task::{JoinHandle, accepted_or_cancelled};
+use std::fmt;
 use std::future::Future;
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
+
+/// Opaque identifier shared by all handles to a runtime.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct Id(u64);
+
+impl Id {
+    pub(crate) fn next() -> Id {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Id(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl fmt::Display for Id {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// Scheduler selected by the runtime builder.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum RuntimeFlavor {
+    /// Tasks run only while a caller drives the runtime.
+    CurrentThread,
+    /// Workers drive spawned tasks independently of the caller.
+    MultiThread,
+}
+
+/// The currently entered runtime's scheduler worker index.
+pub fn worker_index() -> Option<usize> {
+    crate::worker_id()
+}
 
 pub(crate) struct Config {
     pub cpu_budget: usize,
@@ -21,6 +60,8 @@ pub(crate) struct Config {
     pub delay: Duration,
     pub cooldown: Duration,
     pub overload: usize,
+    #[cfg(feature = "tokio")]
+    pub(crate) max_blocking: Option<usize>,
 }
 
 #[cfg(feature = "tokio")]
@@ -28,6 +69,10 @@ pub(crate) struct Config {
 struct Drivers {
     io: bool,
     time: bool,
+    event_interval: Option<u32>,
+    events: Option<usize>,
+    busy_events: Option<usize>,
+    max_blocking: Option<usize>,
 }
 
 /// Configure a worker pool. By default it has four workers per available CPU,
@@ -35,6 +80,7 @@ struct Drivers {
 #[derive(Debug, Clone)]
 pub struct Builder {
     current_thread: bool,
+    fifo_only: bool,
     budget: Option<usize>,
     workers: Option<usize>,
     multiplier: usize,
@@ -81,6 +127,7 @@ impl Builder {
     pub fn new_multi_thread() -> Self {
         Self {
             current_thread: false,
+            fifo_only: false,
             budget: None,
             workers: None,
             multiplier: 4,
@@ -101,6 +148,48 @@ impl Builder {
     /// are active owners unless limited by `cpu_budget` or `busy_target`.
     pub fn worker_threads(&mut self, n: usize) -> &mut Self {
         self.workers = Some(n);
+        self
+    }
+
+    /// Put newly runnable tasks directly in FIFO order, bypassing the hot slot.
+    pub fn disable_lifo_slot(&mut self) -> &mut Self {
+        self.fifo_only = true;
+        self
+    }
+
+    /// Set the stock driver's event interval. The owner queues have a
+    /// separate fairness policy and the coordinator uses a wall-clock interval.
+    #[cfg(feature = "tokio")]
+    pub fn event_interval(&mut self, n: u32) -> &mut Self {
+        self.drivers.event_interval = Some(n);
+        self
+    }
+
+    /// Maximum number of socket events per driver tick.
+    #[cfg(feature = "tokio")]
+    #[track_caller]
+    pub fn max_io_events_per_tick(&mut self, n: usize) -> &mut Self {
+        assert!(n > 0, "max_io_events_per_tick must be non-zero");
+        self.drivers.events = Some(n);
+        self
+    }
+
+    /// Maximum number of socket events on busy driver turns.
+    #[cfg(feature = "tokio")]
+    #[track_caller]
+    pub fn max_io_events_per_busy_tick(&mut self, n: usize) -> &mut Self {
+        assert!(n > 0, "max_io_events_per_busy_tick must be non-zero");
+        self.drivers.busy_events = Some(n);
+        self
+    }
+
+    /// Bound simultaneous closures on the blocking pool. Explicit
+    /// `block_in_place` replacements do not use this pool.
+    #[cfg(feature = "tokio")]
+    #[track_caller]
+    pub fn max_blocking_threads(&mut self, n: usize) -> &mut Self {
+        assert!(n > 0, "max_blocking_threads must be non-zero");
+        self.drivers.max_blocking = Some(n);
         self
     }
 
@@ -239,6 +328,8 @@ impl Builder {
             delay: self.delay,
             cooldown: self.cooldown,
             overload: self.overload,
+            #[cfg(feature = "tokio")]
+            max_blocking: self.drivers.max_blocking,
         })
     }
 
@@ -250,6 +341,9 @@ impl Builder {
         let (core, driver) = Driver::start(config, self.drivers, self.io_batching)?;
         #[cfg(not(feature = "tokio"))]
         let core = Core::new(config);
+        if self.fifo_only {
+            core.disable_hot_slot();
+        }
         let mut runtime = Runtime {
             handle: Handle { core: core.clone() },
             threads: Vec::with_capacity(core.config.workers + 1),
@@ -289,6 +383,14 @@ pub struct Runtime {
     driver: Option<Driver>,
 }
 
+impl fmt::Debug for Runtime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Runtime")
+            .field("handle", &self.handle)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Runtime {
     /// Start a default pool with all compiled-in drivers enabled.
     pub fn new() -> io::Result<Self> {
@@ -318,7 +420,7 @@ impl Runtime {
 
     /// Submit a blocking closure to the optional driver's blocking pool.
     #[cfg(feature = "tokio")]
-    pub fn spawn_blocking<F, R>(&self, f: F) -> tokio::task::JoinHandle<R>
+    pub fn spawn_blocking<F, R>(&self, f: F) -> JoinHandle<R>
     where
         F: FnOnce() -> R + Send + 'static,
         R: Send + 'static,
@@ -354,6 +456,29 @@ impl Runtime {
         self.handle.metrics()
     }
 
+    /// Cancel queued work and wait up to `timeout` for workers to return.
+    /// Pending future destructors still run synchronously. The timeout
+    /// cannot interrupt a poll or a blocking closure.
+    pub fn shutdown_timeout(self, timeout: Duration) {
+        if timeout.is_zero() {
+            return self.shutdown_background();
+        }
+        let started = std::time::Instant::now();
+        self.handle.core.close();
+        let (done, wait) = std::sync::mpsc::sync_channel(1);
+        // A running worker must not wait on itself, even through the reaper.
+        if context::local_worker(&self.handle.core).is_some() {
+            return self.shutdown_background();
+        }
+        let _ = thread::Builder::new()
+            .name("unslow-shutdown".into())
+            .spawn(move || {
+                drop(self);
+                let _ = done.send(());
+            });
+        let _ = wait.recv_timeout(timeout.saturating_sub(started.elapsed()));
+    }
+
     /// Cancel tasks without waiting for active worker threads to finish.
     /// Idle future destructors still run synchronously on the caller.
     pub fn shutdown_background(mut self) {
@@ -372,8 +497,10 @@ impl Drop for Runtime {
                 .as_ref()
                 .is_some_and(|d| d.thread.thread().id() == current);
         self.handle.core.close();
+        let helpers = self.handle.core.take_replacements();
+        let background = background || helpers.iter().any(|t| t.thread().id() == current);
         if !background {
-            for thread in self.threads.drain(..) {
+            for thread in self.threads.drain(..).chain(helpers) {
                 let _ = thread.join();
             }
         }
@@ -393,25 +520,50 @@ pub struct Handle {
     pub(crate) core: Arc<Core>,
 }
 
+impl fmt::Debug for Handle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Handle").field("id", &self.id()).finish()
+    }
+}
+
 impl Handle {
+    /// Identity of the Unslow runtime, independent of its optional driver.
+    pub fn id(&self) -> Id {
+        self.core.id
+    }
+
+    /// Which scheduler drives tasks submitted through this handle.
+    pub fn runtime_flavor(&self) -> RuntimeFlavor {
+        if self.core.config.workers == 0 {
+            RuntimeFlavor::CurrentThread
+        } else {
+            RuntimeFlavor::MultiThread
+        }
+    }
     /// Submit to the Tokio blocking pool created with either driver. The
     /// closure may use `unslow::spawn` to send work back to this executor.
-    /// Panics if this runtime was built without a driver.
+    /// A runtime without I/O or timers creates this pool on first use.
     #[cfg(feature = "tokio")]
-    pub fn spawn_blocking<F, R>(&self, f: F) -> tokio::task::JoinHandle<R>
+    pub fn spawn_blocking<F, R>(&self, f: F) -> JoinHandle<R>
     where
         F: FnOnce() -> R + Send + 'static,
         R: Send + 'static,
     {
         let handle = self.clone();
-        self.core
-            .driver
-            .as_ref()
-            .expect("spawn_blocking requires an enabled Tokio driver")
-            .spawn_blocking(move || {
-                let _guard = handle.enter();
-                f()
-            })
+        let fallback;
+        let pool = if let Some(driver) = &self.core.driver {
+            driver
+        } else {
+            let Some(blocking) = self.core.blocking_pool() else {
+                return JoinHandle::rejected(f);
+            };
+            fallback = blocking;
+            &fallback
+        };
+        JoinHandle::driver(pool.spawn_blocking(move || {
+            let _guard = handle.enter();
+            f()
+        }))
     }
     /// Get the current runtime handle. Panics outside a runtime context.
     pub fn current() -> Self {
@@ -452,13 +604,15 @@ impl Handle {
     /// Unlike Tokio's current-thread runtime, enabled I/O and timers can
     /// progress independently on the dedicated driver.
     pub fn block_on<F: Future>(&self, future: F) -> F::Output {
-        let _guard = context::guard(self, Scope::BlockOn);
-        context::block_on(future)
+        context::root(self, future)
     }
 
-    /// Collect a snapshot. Each owner is sampled independently.
+    /// Collect a snapshot. Each owner is sampled independently. Getter
+    /// methods on the returned value can also observe later work.
     pub fn metrics(&self) -> Metrics {
-        self.core.metrics()
+        let mut snapshot = self.core.metrics();
+        snapshot.source = Some(self.clone());
+        snapshot
     }
 }
 
@@ -466,6 +620,8 @@ impl Handle {
 /// at dequeue on a different physical worker from the enqueue placement.
 #[derive(Clone, Debug, Default)]
 pub struct Metrics {
+    // Queue-local accumulators never hold a reference back to the scheduler.
+    pub(crate) source: Option<Handle>,
     /// Configured CPU budget.
     pub cpu_budget: usize,
     /// Physical workers, excluding coordinator and optional driver.
@@ -478,6 +634,8 @@ pub struct Metrics {
     pub queued: usize,
     /// Workers currently processing a task, including blocked polls.
     pub in_poll: usize,
+    /// Parkable extra threads created on demand for explicit blocking sections.
+    pub replacement_threads: usize,
     /// Total accepted tasks.
     pub spawns: u64,
     /// Tasks submitted from workers of this runtime.
@@ -507,10 +665,10 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    /// Number of scheduler worker threads, including parked reserves.
-    /// Excludes the coordinator, I/O driver and blocking pool.
+    /// Scheduler workers including reserves, or one logical worker for a
+    /// current-thread runtime. Excludes the coordinator, I/O and blocking pools.
     pub fn num_workers(&self) -> usize {
-        self.worker_threads
+        self.worker_threads.max(1)
     }
 
     /// Total dequeues away from original placement.
@@ -518,6 +676,9 @@ impl Metrics {
         self.overload_moves + self.delay_moves + self.stall_moves
     }
 }
+
+/// Live scheduler metrics with public snapshot fields.
+pub type RuntimeMetrics = Metrics;
 
 #[cfg(feature = "tokio")]
 struct Driver {
@@ -541,6 +702,18 @@ impl Driver {
             .name("unslow-io".into())
             .spawn(move || {
                 let mut builder = tokio::runtime::Builder::new_current_thread();
+                if let Some(interval) = drivers.event_interval {
+                    builder.event_interval(interval);
+                }
+                if let Some(n) = drivers.events {
+                    builder.max_io_events_per_tick(n);
+                }
+                if let Some(n) = drivers.busy_events {
+                    builder.max_io_events_per_busy_tick(n);
+                }
+                if let Some(n) = drivers.max_blocking {
+                    builder.max_blocking_threads(n);
+                }
                 if drivers.io {
                     builder.enable_io();
                 }

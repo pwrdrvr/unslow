@@ -111,6 +111,7 @@ mod tests {
                 delay: Duration::from_millis(1),
                 cooldown: Duration::from_millis(1),
                 overload: 32,
+                max_blocking: None,
             },
             None,
         );

@@ -8,7 +8,11 @@ publish = false
 
 [features]
 default = []
-tokio = ["dep:tokio"]
+tokio = ["dep:tokio", "tokio/rt-multi-thread"]
+full = ["tokio", "tokio/full"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)'] }
 
 [dependencies]
 tokio = { version = "1.55", optional = true, features = ["rt", "sync", "time", "net", "io-util", "macros"] }
