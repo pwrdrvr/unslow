@@ -1,0 +1,24 @@
+target/compare.asm
+0000000000060060 <<unslow::scheduler::Lane>::push>:
+   6008c:	lock cmpxchg %ecx,0x38(%rdi)
+   600e6:	xchg   %eax,(%rbx)
+   6010a:	lock decq (%r14)
+   601ca:	xchg   %eax,(%rbx)
+   60233:	lock decq (%r14)
+0000000000060760 <<unslow::scheduler::Lane>::retire>:
+   6076b:	lock incq 0x1e8(%rdi)
+   60788:	lock cmpxchg %ecx,0x38(%rdi)
+   607ee:	lock decq (%rax)
+   6083b:	xchg   %eax,(%rbx)
+target/native.asm
+000000000005fd50 <<unslow::scheduler::Lane>::push>:
+   5fd7c:	lock cmpxchg %ecx,0x38(%rdi)
+   5fdc7:	xchg   %eax,(%rbx)
+   5fde8:	lock decq (%r14)
+   5fe97:	xchg   %eax,(%rbx)
+   5ff00:	lock decq (%r14)
+0000000000060400 <<unslow::scheduler::Lane>::retire>:
+   6040b:	lock incq 0x1e8(%rdi)
+   60428:	lock cmpxchg %ecx,0x38(%rdi)
+   6048e:	lock decq (%rax)
+   604d4:	xchg   %eax,(%rbx)

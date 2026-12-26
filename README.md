@@ -5,6 +5,12 @@ inherits its parent's queue. An external wake returns to that queue. Idle
 workers wait on condition variables. A coordinator only intervenes on observed
 queue pressure, queue age, or a stalled poll with work waiting behind it.
 
+See the [scheduling policy](docs/runtime.md), [measurements and regressions](evidence/README.md)
+and [machine-code and kernel checks](evidence/kernel/README.md). Four and eight
+CPU chain and fanout cases were faster and used less CPU on all three Linux
+hosts. One-CPU performance varied. Socket echo and uneven batches had visible
+tail-latency regressions. Use the included workloads to check your mix.
+
 ## Try it
 
 ```sh
@@ -12,8 +18,16 @@ cargo test --locked --all-features
 cargo run --locked --features tokio --example loopback
 ```
 
-The default library has no dependencies. With feature `tokio`, an application
-module can alias Unslow and keep its async body unchanged.
+The default library has no dependencies. To use the optional Tokio adapter
+in a separate application, add the Git dependency to `Cargo.toml` and check
+your lockfile into source control.
+
+```toml
+[dependencies]
+unslow = { git = "https://github.com/pwrdrvr/unslow.git", features = ["tokio"] }
+```
+
+A module can alias Unslow and keep its async body unchanged.
 
 ```rust
 use unslow as tokio;
@@ -34,6 +48,15 @@ fn main() -> std::io::Result<()> {
     assert_eq!(value, 42);
     Ok(())
 }
+```
+
+If your entire application only uses the supported surface, Cargo can make
+the alias for you. With the following dependency instead of the one above,
+omit `use unslow as tokio;` and keep the explicit runtime builder.
+
+```toml
+[dependencies]
+tokio = { package = "unslow", git = "https://github.com/pwrdrvr/unslow.git", features = ["tokio"] }
 ```
 
 The [same loopback application](examples/shared/round_trip.rs) is compiled with
@@ -57,7 +80,7 @@ On macOS or Linux with Python 3, run from the repository root.
 
 ```sh
 cargo build --locked --release --features tokio --example compare
-python3 scripts/bench.py --out results.csv
+python3 scripts/bench.py --repeat 6 --out results.csv
 python3 scripts/bench.py --summary results.csv
 ```
 
@@ -85,7 +108,8 @@ cargo run --release --locked --example calibrate
 The rescue probe measures spawn to first child poll while its parent waits
 synchronously. A 20 ms fuse prevents hanging. The latency distribution includes
 timeouts. The `before_fuse` column counts children that signalled the parent
-before it timed out. A single physical worker is the negative control.
+before it timed out. The timeout starts after spawn. The single physical
+worker controls run up to five attempts, so compare success fractions.
 The calibration compares 200,000 OS yields, 200,000 async yields, and an idle
 pool. Kernel entries, context switches and system CPU measure different things.
 

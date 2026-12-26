@@ -1,0 +1,15 @@
+method,instructions,lock,mem_xchg,lse,exclusive,outlined_atomics,div,clock_calls,symbol
+Runnable::run,89,5,0,0,0,0,0,0,<unslow::task::Task<compare::local::chain::{closure#0}::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,770,18,4,0,0,0,4,0,<unslow::task::Task<compare::local::chain::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,90,5,0,0,0,0,0,0,<unslow::task::Task<compare::local::client::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,351,10,0,0,0,0,0,0,<unslow::task::Task<compare::local::client::{closure#0}::{closure#1}> as unslow::task::Runnable>::run
+Runnable::run,154,9,0,0,0,0,0,0,<unslow::task::Task<compare::local::client::{closure#0}> as unslow::task::Runnable>::run
+Queue::push,111,2,0,0,0,0,0,0,<unslow::scheduler::Queue>::push
+Lane::push,127,3,2,0,0,0,0,0,<unslow::scheduler::Lane>::push
+Lane::start,155,1,1,0,0,0,0,0,<unslow::scheduler::Lane>::start
+Lane::retain,174,5,2,0,0,0,0,0,<unslow::scheduler::Lane>::retain
+Lane::retire,130,3,1,0,0,0,0,0,<unslow::scheduler::Lane>::retire
+Lane::enqueue,96,5,0,0,0,0,0,0,<unslow::scheduler::Lane>::enqueue
+Lane::receive,232,2,2,0,0,0,0,0,<unslow::scheduler::Lane>::receive
+Core::offer,221,1,2,0,0,0,2,0,<unslow::scheduler::Core>::offer
+Balancer::send,241,1,0,0,0,0,0,0,<unslow::scheduler::Balancer>::send

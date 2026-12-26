@@ -1,0 +1,140 @@
+# How Unslow schedules futures
+
+An owner is a queue. Its driver is the worker allowed to take the next task
+from that queue. Every worker has one fixed owner. A reserve worker parks
+until it is designated the new driver. There is no random victim selection
+and a worker with no work never looks in another worker's queue.
+
+## Provisioning
+
+Let `B` be `cpu_budget` and `W` be the physical worker count.
+The default `B` is the process's available parallelism. Setting just
+`worker_threads(n)` chooses `B = W = n`. Otherwise `W` defaults to `4 × B`.
+`threads_per_cpu(f)` overrides an earlier explicit worker count.
+
+`owners = min(B, ceil(W × busy_target / 100))`. Omitting the percentage
+uses the full budget if enough workers exist. Remainders are distributed
+by worker ID modulo the number of owners.
+
+| Example | Budget | Workers | Busy target | Drivers | Parked reserves |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `worker_threads(4)` | 4 | 4 | default | 4 | 0 |
+| `cpu_budget(4).threads_per_cpu(1)` | 4 | 4 | 100% | 4 | 0 |
+| `cpu_budget(4).threads_per_cpu(4).busy_target(25)` | 4 | 16 | 25% | 4 | 12 |
+| `cpu_budget(4).worker_threads(10).busy_target(25)` | 4 | 10 | 25% | 3 | 7 |
+
+This sets normal concurrency. It neither pins workers nor imposes an OS CPU
+quota. A still-running poll and its replacement may overlap. Account for the
+caller, one coordinator for pools larger than one worker, the optional Tokio
+driver thread and any blocking work separately. Compare CPU per useful job
+as well as wall time. See [measurements](../evidence/README.md).
+
+## From admission to completion
+
+1. External roots start round-robin. During `Runtime::block_on`, a caller
+   issuing at least the overload threshold of submissions in a single poll
+   switches to groups of up to 32 per owner, also for the next poll.
+   Each task is published immediately. The owner swaps its empty buffer
+   with the incoming batch under a short mutex and drains it privately.
+   An unbounded self-waker cannot crowd out external work. The driver
+   checks for pending arrivals at least every 16 dequeues, at forced FIFO
+   turns and before parking.
+2. A nested spawn takes the current owner's queue mutex and places the
+   child in its hot slot. An older hot entry goes to the FIFO tail. A
+   wake after suspension uses the most recent poll owner, regardless of
+   which thread woke the task. A worker takes at most three consecutive
+   hot entries when FIFO work is waiting. Spawning never polls the child
+   synchronously.
+3. The worker releases the lock before polling. A wake during a poll sets a
+   bit. On `Pending` the worker can recycle its existing reference as a FIFO
+   entry under the lock for the next dequeue. Concurrent wakes coalesce.
+   `yield_now()` uses this path. It does not invoke the OS thread yield API.
+4. A task that suspends without a wake gets a slot in its original owner's
+   registry. This keeps even a detached task alive if it saves no waker.
+   A ready leaf needs no slot. Moving work changes the next poll owner,
+   leaving the pinned allocation and the registry entry in place.
+5. A worker arms the inbox under the producer's mutex and waits on a
+   condition variable under the queue mutex. A producer drops the inbox
+   mutex before taking the queue mutex to signal. Idle workers have no
+   timeout. The coordinator also waits indefinitely once the pool is idle.
+   During an active sampling interval new bursts do not restart the timer.
+
+## When work moves
+
+There are two ways to move ready tasks. A reserve can take over a whole
+queue, or an owner can transfer a bounded batch to a different owner.
+Only the stalled-poll path can use a non-idle recipient.
+
+| Evidence | Default | Action |
+| --- | --- | --- |
+| Queue pressure | At least 32 ready | Send half the queue, up to 256 oldest FIFO entries, to an idle owner. |
+| Ready age | At least 500 µs and two ready | Apply the same split. Age uses two observed epoch changes separated by the configured delay. |
+| Wide burst inside a poll | At least 128 ready and at least the configured pressure threshold | At multiples of 32, try a single advertised idle owner. Send 64–256 FIFO entries and keep at least 64. The last wide burst sizes the batch. |
+| Unchanged poll with ready work behind it | At least 500 µs since observation | Prefer an idle reserve of the same owner. Otherwise try an idle owner, an unused reserve on another stalled queue, or a progressing owner. Include the hot slot and allow even a singleton to escape. |
+
+The coordinator samples at 250 µs while active. It tries queue locks without
+waiting for slow owners. It rechecks the move conditions under both locks.
+A one millisecond lease prevents reversing recent transfers. A sustained
+producer may send additional batches in the same direction to idle peers.
+Stalled owners take priority during a scan. The old driver finishes its
+current poll, publishes any wake to the current driver, and then parks.
+There is no migration of an executing stack.
+
+A threshold is a lower bound on evidence, never a deadline. Detection takes
+additional samples and OS scheduling time. Contention, cooldown and a
+descheduled coordinator can all extend it. A CPU-bound poll can look like a
+blocked poll. When every physical worker is blocked, the scheduler cannot
+guarantee progress. Avoid synchronous waits in async code. Use the blocking
+pool for synchronous operations or a bounded CPU pool for sustained computation.
+
+## Reading counters
+
+`Runtime::metrics()` samples owners one at a time. Treat concurrent snapshots
+as approximate. For exact totals, finish the measured work first.
+
+- `spawns` counts accepted tasks, including roots in the inbox.
+  `nested_spawns` counts submissions from a worker of this runtime.
+- `polls` counts runnable dequeues, including cancellation processing.
+  `live` includes pending tasks. `in_poll` includes superseded drivers.
+- `batches` counts cross-owner batch transfers. `handoffs` counts driver
+  changes. `moves()` counts entries actually dequeued on a different
+  physical worker than the worker designated at queue insertion, split
+  among `overload_moves`, `delay_moves` and `stall_moves`. Subsequent
+  wakes on a new owner are local unless moved again.
+- `parks` counts condition waits. It cannot substitute for OS context
+  switches or system calls. `coordinator_checks` counts active scans.
+
+## Cancellation and shutdown
+
+A `JoinHandle` detaches its task on drop. `abort()` asks for cancellation
+and schedules a wake. A ready result or panic from an already running poll
+can win the race. The join handle itself can be polled again after losing
+a `select!` race. A `JoinSet` owns its tasks and aborts them on drop. Its
+slot queue is signalled once per completed result and does not scan all
+pending tasks. `detach_all` disassociates even racing completion signals.
+
+Dropping the runtime stops new submissions, closes queues and drains
+suspended tasks. A stale handle returns a cancelled join. User destructors
+run outside scheduler locks. Drop normally waits for worker threads. Drop
+on one of this runtime's workers avoids joining itself. `shutdown_background`
+skips the thread joins, although cancelling idle futures can still run
+their destructors on the caller. A poll that never returns cannot be
+forcibly cancelled. Do not rely on abort to interrupt blocking calls.
+
+## Tokio boundary
+
+With the `tokio` feature and `enable_all()`, a separate current-thread Tokio
+runtime handles sockets and timers. Its context is entered by workers and
+the caller. A module using `use unslow as tokio;` resolves `tokio::spawn`
+and `tokio::task::JoinSet` to Unslow. Dependency code already compiled
+against Tokio, and explicit `::tokio::spawn` in a crate using both, use
+Tokio's scheduler. A stock task blocking the driver can delay all its I/O.
+
+`task::spawn_blocking`, `Runtime::spawn_blocking` and `Handle::spawn_blocking`
+use the driver's blocking pool, return Tokio handles and install an Unslow
+submission context inside the closure. Runtime shutdown lets already-started
+blocking closures finish independently. A blocking closure can outlive the
+Unslow runtime. The core supports `Send + 'static` spawned futures with
+`Send + 'static` outputs. `block_on` accepts borrowed and non-`Send` futures
+on the calling thread. There is no `LocalSet`, `block_in_place` or
+`#[tokio::main]` replacement.
