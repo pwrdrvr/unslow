@@ -372,3 +372,185 @@ fn fifo_gets_a_turn_during_a_hot_chain() {
     assert!(block_on(older).unwrap() < 3);
     block_on(chain).unwrap();
 }
+
+#[test]
+fn pinned_future_keeps_its_address_across_borrowed_and_owned_wakes() {
+    use std::{cell::Cell, marker::PhantomPinned, pin::Pin};
+
+    struct Pinned {
+        address: Cell<usize>,
+        polls: Cell<u8>,
+        send: mpsc::Sender<Waker>,
+        dropped: mpsc::Sender<bool>,
+        _pin: PhantomPinned,
+    }
+    impl Future for Pinned {
+        type Output = ();
+        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+            let this = self.as_ref().get_ref();
+            let address = std::ptr::from_ref(this).addr();
+            let waker = cx.waker();
+            let poll = this.polls.get();
+            this.polls.set(poll + 1);
+            if poll == 0 {
+                this.address.set(address);
+                // Exercise the original borrowed waker from a scoped thread.
+                thread::scope(|scope| {
+                    scope.spawn(|| waker.wake_by_ref());
+                });
+                return Poll::Pending;
+            }
+            assert_eq!(address, this.address.get());
+            if poll == 1 {
+                this.send.send(waker.clone()).unwrap();
+                return Poll::Pending;
+            }
+            Poll::Ready(())
+        }
+    }
+    impl Drop for Pinned {
+        fn drop(&mut self) {
+            let same = self.address.get() == std::ptr::from_ref(self).addr();
+            self.dropped.send(same).unwrap();
+        }
+    }
+
+    for cancel in [false, true] {
+        let rt = runtime(1);
+        let (send, got) = mpsc::channel();
+        let (dropped, check) = mpsc::channel();
+        let task = rt.spawn(Pinned {
+            address: Cell::new(0),
+            polls: Cell::new(0),
+            send,
+            dropped,
+            _pin: PhantomPinned,
+        });
+        let waker = got.recv_timeout(LIMIT).unwrap();
+        until(|| rt.metrics().in_poll == 0);
+        if cancel {
+            task.abort();
+            assert!(block_on(task).unwrap_err().is_cancelled());
+        } else {
+            waker.wake_by_ref();
+            block_on(task).unwrap();
+        }
+        assert!(check.recv_timeout(LIMIT).unwrap());
+        drop(rt);
+        waker.wake();
+    }
+}
+
+#[test]
+fn racing_join_registration_abort_and_detach_dispose_each_value_once() {
+    struct Signal {
+        tx: mpsc::Sender<()>,
+        _drop: CountDrop,
+    }
+    impl Wake for Signal {
+        fn wake(self: Arc<Self>) {
+            let _ = self.tx.send(());
+        }
+    }
+    let rt = runtime(2);
+    let drops = Arc::new(AtomicUsize::new(0));
+    const N: usize = 512;
+    for i in 0..N {
+        let output = CountDrop(drops.clone());
+        let (release, wait) = mpsc::channel();
+        let mut task = rt.spawn(async move {
+            wait.recv_timeout(LIMIT).unwrap();
+            output
+        });
+        let abort = task.abort_handle();
+        let (tx, rx) = mpsc::channel();
+        let waker = Waker::from(Arc::new(Signal {
+            tx,
+            _drop: CountDrop(drops.clone()),
+        }));
+        let mut task = std::pin::Pin::new(&mut task);
+        assert!(
+            task.as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        release.send(()).unwrap();
+        if i % 3 == 0 {
+            abort.abort();
+        }
+        let result = task.as_mut().poll(&mut Context::from_waker(&waker));
+        if result.is_pending() && i % 2 == 0 {
+            rx.recv_timeout(LIMIT).unwrap();
+            assert!(task.poll(&mut Context::from_waker(&waker)).is_ready());
+        }
+        // Otherwise drop the pending join while the worker may be finishing.
+    }
+    drop(rt);
+    assert_eq!(drops.load(SeqCst), 2 * N);
+}
+
+#[test]
+fn replacing_a_waiter_can_complete_the_task_reentrantly() {
+    struct CancelOnDrop(unslow::task::AbortHandle);
+    struct Signal(mpsc::Sender<()>);
+
+    impl Wake for Signal {
+        fn wake(self: Arc<Self>) {
+            self.0.send(()).unwrap();
+        }
+    }
+
+    impl Wake for CancelOnDrop {
+        fn wake(self: Arc<Self>) {}
+    }
+    impl Drop for CancelOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+            until(|| self.0.is_finished());
+            panic!("foreign waker destructor");
+        }
+    }
+
+    let rt = runtime(1);
+    let mut task = std::pin::pin!(rt.spawn(pending::<()>()));
+    let waker = Waker::from(Arc::new(CancelOnDrop(task.abort_handle())));
+    assert!(
+        task.as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    drop(waker);
+
+    // Dropping the old waiter triggers completion. Either the replacement
+    // was published in time to receive a wake, or we must observe Ready.
+    let (tx, rx) = mpsc::channel();
+    let next = Waker::from(Arc::new(Signal(tx)));
+    let mut result = task.as_mut().poll(&mut Context::from_waker(&next));
+    if result.is_pending() {
+        rx.recv_timeout(LIMIT).unwrap();
+        result = task.poll(&mut Context::from_waker(&next));
+    }
+    assert!(matches!(result, Poll::Ready(Err(e)) if e.is_cancelled()));
+    assert_eq!(block_on(rt.spawn(async { 42 })).unwrap(), 42);
+}
+
+#[test]
+fn saved_waker_does_not_match_another_task_on_the_same_worker() {
+    let rt = runtime(1);
+    // Use the same future type so both tasks run through the same poll code.
+    let inspect = |saved: Option<Waker>| {
+        poll_fn(move |cx| {
+            let current = cx.waker();
+            let owned = current.clone();
+            if let Some(previous) = &saved {
+                assert!(!previous.will_wake(current));
+                assert!(!previous.will_wake(&owned));
+                previous.wake_by_ref();
+            }
+            Poll::Ready((thread::current().id(), owned))
+        })
+    };
+    let (first, saved) = block_on(rt.spawn(inspect(None))).unwrap();
+    let (second, _) = block_on(rt.spawn(inspect(Some(saved)))).unwrap();
+    assert_eq!(first, second);
+}

@@ -1,7 +1,7 @@
 //! Spawning, joining, cancellation, and cooperative yielding.
 
+use crate::context;
 use crate::scheduler::Lane;
-use crate::{context, lock};
 use std::any::Any;
 use std::cell::UnsafeCell;
 use std::error::Error;
@@ -9,9 +9,9 @@ use std::fmt;
 use std::future::{Future, poll_fn};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::*};
-use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll, Wake, Waker};
+use std::task::{Context, Poll, RawWaker, RawWakerVTable, Wake, Waker};
 
 /// Spawn on the current runtime, inheriting the polling worker's owner queue.
 /// Panics outside an Unslow runtime context. Use `Handle::spawn` from other threads.
@@ -131,7 +131,9 @@ impl<T> Future for JoinHandle<T> {
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         assert!(!self.consumed, "join handle polled after completion");
         let result = match &self.task {
-            Some(task) => std::task::ready!(task.poll_result(cx)),
+            // SAFETY: the sole join handle is exclusively borrowed, and
+            // has not yet consumed its result.
+            Some(task) => std::task::ready!(unsafe { task.poll_result(cx) }),
             None => Err(JoinError(None)),
         };
         self.consumed = true;
@@ -143,7 +145,8 @@ impl<T> Future for JoinHandle<T> {
 impl<T> Drop for JoinHandle<T> {
     fn drop(&mut self) {
         if let Some(task) = &self.task {
-            task.detach();
+            // SAFETY: dropping the sole, unconsumed join handle.
+            unsafe { task.detach() };
         }
     }
 }
@@ -186,14 +189,104 @@ pub(crate) trait Runnable: Send + Sync {
 }
 
 trait Join<T>: Runnable {
-    fn poll_result(&self, cx: &mut Context<'_>) -> Poll<Result<T, JoinError>>;
-    fn detach(&self);
+    /// # Safety
+    /// Only the exclusively borrowed JoinHandle may call these methods.
+    /// Neither may be called after Ready or detach.
+    unsafe fn poll_result(&self, cx: &mut Context<'_>) -> Poll<Result<T, JoinError>>;
+    unsafe fn detach(&self);
 }
 
+// One producer (the RUNNING claimant) and one consumer (the JoinHandle).
+// OPEN: the consumer owns the waiter slot. WAITING: the first to change
+// it (repoll, detach or complete) takes the published waiter.
+// READY: the producer has published the result. If DETACHED came first,
+// the producer itself disposes of it. Otherwise the consumer takes it.
+const OPEN: u8 = 0;
+const WAITING: u8 = 1;
+const READY: u8 = 2;
+const DETACHED: u8 = 4;
+
 struct Completion<T> {
-    result: Option<Result<T, JoinError>>,
-    waiter: Option<Waker>,
-    detached: bool,
+    phase: AtomicU8,
+    result: UnsafeCell<Option<Result<T, JoinError>>>,
+    waiter: UnsafeCell<Option<Waker>>,
+}
+
+impl<T> Completion<T> {
+    fn complete(&self, value: Result<T, JoinError>) {
+        // SAFETY: the sole producer owns result until the release swap.
+        unsafe { *self.result.get() = Some(value) };
+        match self.phase.swap(READY, AcqRel) {
+            WAITING => {
+                // SAFETY: acquired the published waiter before detach or repoll.
+                let waiter = unsafe { (*self.waiter.get()).take() };
+                if let Some(waker) = waiter {
+                    isolate(|| waker.wake());
+                }
+            }
+            OPEN => {}
+            _ => {
+                // SAFETY: detached first. The consumer cannot touch result.
+                let result = unsafe { (*self.result.get()).take() };
+                isolate(|| drop(result));
+            }
+        }
+    }
+
+    // Caller holds the exclusive, unconsumed join handle.
+    unsafe fn poll(&self, cx: &mut Context<'_>) -> Poll<Result<T, JoinError>> {
+        let phase = self.phase.load(Acquire);
+        if phase == OPEN
+            || (phase == WAITING
+                && self
+                    .phase
+                    .compare_exchange(WAITING, OPEN, Acquire, Acquire)
+                    .is_ok())
+        {
+            // SAFETY: OPEN grants us the waiter slot even if complete()
+            // publishes READY in the meantime. Remove the old waker before
+            // calling foreign code, which may panic or trigger completion.
+            let slot = unsafe { &mut *self.waiter.get() };
+            let waker = match slot.take() {
+                Some(w) if w.will_wake(cx.waker()) => w,
+                old => {
+                    isolate(|| drop(old));
+                    cx.waker().clone()
+                }
+            };
+            *slot = Some(waker);
+            if self
+                .phase
+                .compare_exchange(OPEN, WAITING, Release, Acquire)
+                .is_ok()
+            {
+                return Poll::Pending;
+            }
+            // Completion won against OPEN, so it left the waiter to us.
+            let unused = slot.take();
+            isolate(|| drop(unused));
+        }
+        // SAFETY: observed READY with acquire (load or failed CAS). Only
+        // the joiner owns the result, independently of the waiter.
+        Poll::Ready(unsafe { (*self.result.get()).take().unwrap() })
+    }
+
+    // Caller is dropping the exclusive, unconsumed join handle.
+    unsafe fn detach(&self) {
+        match self.phase.fetch_or(DETACHED, AcqRel) {
+            WAITING => {
+                // SAFETY: completion will observe DETACHED and skip the waiter.
+                let waiter = unsafe { (*self.waiter.get()).take() };
+                isolate(|| drop(waiter));
+            }
+            READY => {
+                // SAFETY: acquired the result published by complete().
+                let result = unsafe { (*self.result.get()).take() };
+                isolate(|| drop(result));
+            }
+            _ => {}
+        }
+    }
 }
 
 // A task has at most one queue entry and a single owner of the poll right.
@@ -210,14 +303,14 @@ struct Task<F: Future> {
     owner: AtomicUsize,
     home: Arc<Lane>,
     key: usize,
-    completion: Mutex<Completion<F::Output>>,
+    completion: Completion<F::Output>,
     future: UnsafeCell<Option<F>>,
 }
 
 // SAFETY: the future lives at a stable address in a private Arc. Only the
 // exclusive RUNNING claimant touches the cell, never a waker or joiner.
 // AcqRel state transitions publish all writes between successive claimants.
-// The output and waiter are protected separately by the completion mutex.
+// Completion transfers its two disjoint cells independently via phase.
 unsafe impl<F: Future + Send> Sync for Task<F> where F::Output: Send {}
 
 pub(crate) fn create<F>(
@@ -234,11 +327,11 @@ where
         owner: AtomicUsize::new(home.id),
         home: home.clone(),
         key,
-        completion: Mutex::new(Completion {
-            result: None,
-            waiter: None,
-            detached: false,
-        }),
+        completion: Completion {
+            phase: AtomicU8::new(OPEN),
+            result: UnsafeCell::new(None),
+            waiter: UnsafeCell::new(None),
+        },
         future: UnsafeCell::new(Some(future)),
     });
     let join = JoinHandle {
@@ -263,7 +356,7 @@ where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    fn notify(self: Arc<Self>, flags: u8) {
+    fn notify(self: &Arc<Self>, flags: u8) {
         // Every wake participates in the release sequence, including duplicates.
         let old = self.state.fetch_or(NOTIFIED | flags, AcqRel);
         if old & (DONE | NOTIFIED | RUNNING) == 0 {
@@ -271,7 +364,7 @@ where
         }
     }
 
-    fn enqueue(self: Arc<Self>, continuation: bool) {
+    fn enqueue(self: &Arc<Self>, continuation: bool) {
         let owner = self.owner.load(Relaxed);
         self.home.enqueue(owner, self.clone(), continuation);
     }
@@ -287,22 +380,8 @@ where
             isolate(|| drop(old));
         }
         self.home.retire(self.key);
-        let mut completion = lock(&self.completion);
-        let mut discarded = None;
-        if completion.detached {
-            discarded = Some(result);
-        } else {
-            completion.result = Some(result);
-        }
-        let waiter = completion.waiter.take();
         self.state.store(DONE, Release);
-        drop(completion);
-        if let Some(waker) = waiter {
-            isolate(|| waker.wake());
-        }
-        if let Some(value) = discarded {
-            isolate(|| drop(value));
-        }
+        self.completion.complete(result);
     }
 
     fn suspend(self: Arc<Self>) {
@@ -336,10 +415,36 @@ where
         self.notify(0);
     }
     fn wake_by_ref(self: &Arc<Self>) {
-        let old = self.state.fetch_or(NOTIFIED, AcqRel);
-        if old & (DONE | NOTIFIED | RUNNING) == 0 {
-            self.clone().enqueue(true);
-        }
+        self.notify(0);
+    }
+}
+
+// The original waker borrows the worker's Arc for just one poll. Clones
+// use the standard owned Arc vtable and can outlive the poll on any thread.
+struct Borrowed<T>(std::marker::PhantomData<T>);
+
+impl<T: Wake + Send + Sync + 'static> Borrowed<T> {
+    const VTABLE: RawWakerVTable = RawWakerVTable::new(
+        |data| {
+            // SAFETY: with_waker keeps the referenced Arc alive.
+            RawWaker::from(unsafe { &*data.cast::<Arc<T>>() }.clone())
+        },
+        Self::wake,
+        Self::wake,
+        |_| {},
+    );
+
+    unsafe fn wake(data: *const ()) {
+        // SAFETY: as for clone. The borrowed waker owns no reference.
+        unsafe { &*data.cast::<Arc<T>>() }.wake_by_ref();
+    }
+
+    fn with_waker<R>(task: &Arc<T>, f: impl FnOnce(&Waker) -> R) -> R {
+        // SAFETY: task is immovably borrowed until the waker is dropped.
+        // Only a shared reference escapes to f. Both callbacks can also
+        // run on scoped threads since Arc<T> is Sync.
+        let waker = unsafe { Waker::new(std::ptr::from_ref(task).cast(), &Self::VTABLE) };
+        f(&waker)
     }
 }
 
@@ -360,12 +465,15 @@ where
         }
         self.owner.store(lane, Relaxed);
         let result = catch_unwind(AssertUnwindSafe(|| {
-            let waker = Waker::from(self.clone());
-            let mut cx = Context::from_waker(&waker);
             // SAFETY: the successful CAS uniquely claimed RUNNING. Only the
             // holder of this right may poll or destroy the pinned future.
             let future = unsafe { Pin::new_unchecked(&mut *self.future.get()) };
-            future.as_pin_mut().unwrap().poll(&mut cx)
+            Borrowed::with_waker(&self, |waker| {
+                future
+                    .as_pin_mut()
+                    .unwrap()
+                    .poll(&mut Context::from_waker(waker))
+            })
         }));
         match result {
             Ok(Poll::Ready(value)) => self.finish(Ok(value)),
@@ -388,7 +496,7 @@ where
     }
 
     fn finished(&self) -> bool {
-        self.state.load(Acquire) & DONE != 0
+        self.completion.phase.load(Acquire) & READY != 0
     }
 }
 
@@ -397,39 +505,13 @@ where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    fn poll_result(&self, cx: &mut Context<'_>) -> Poll<Result<F::Output, JoinError>> {
-        // Clone and drop foreign wakers outside locks. Recheck completion
-        // after cloning so a concurrent finish cannot lose a wake.
-        let mut completion = lock(&self.completion);
-        if let Some(result) = completion.result.take() {
-            return Poll::Ready(result);
-        }
-        if completion
-            .waiter
-            .as_ref()
-            .is_some_and(|w| w.will_wake(cx.waker()))
-        {
-            return Poll::Pending;
-        }
-        drop(completion);
-        let waker = cx.waker().clone();
-        let mut completion = lock(&self.completion);
-        if let Some(result) = completion.result.take() {
-            return Poll::Ready(result);
-        }
-        let old = completion.waiter.replace(waker);
-        drop(completion);
-        drop(old);
-        Poll::Pending
+    unsafe fn poll_result(&self, cx: &mut Context<'_>) -> Poll<Result<F::Output, JoinError>> {
+        // SAFETY: forwarded exclusive JoinHandle access.
+        unsafe { self.completion.poll(cx) }
     }
 
-    fn detach(&self) {
-        let mut completion = lock(&self.completion);
-        completion.detached = true;
-        let result = completion.result.take();
-        let waiter = completion.waiter.take();
-        drop(completion);
-        isolate(|| drop(waiter));
-        isolate(|| drop(result));
+    unsafe fn detach(&self) {
+        // SAFETY: forwarded exclusive JoinHandle access.
+        unsafe { self.completion.detach() }
     }
 }
