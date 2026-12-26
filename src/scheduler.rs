@@ -574,7 +574,13 @@ impl Balancer {
         }
         // Bound time spent holding both locks, even on extreme fanout.
         for _ in 0..count.min(256) {
-            let mut item = src.fifo.pop_front().or_else(|| src.hot.take()).unwrap();
+            // The blocked driver cannot service its hot slot. Include its
+            // normal turn in rescues even if producers keep filling the FIFO.
+            let mut item = if reason == Reason::Stall {
+                src.pop().unwrap()
+            } else {
+                src.fifo.pop_front().unwrap()
+            };
             item.moved = Some(reason);
             dst.push(item, false);
         }
