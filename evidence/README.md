@@ -20,6 +20,9 @@ reproduction. See the [runtime design](../docs/runtime.md) for current policy.
   disassembly counts, CPU topology, build hashes and release test summaries.
 - The [sibling burst study](../experiments/bursts/README.md) compares newer
   revisions and isolates a first-batch delay with a controlled cooldown sweep.
+- [Adjacent group sizes](../experiments/bursts/BOUNDARIES.md) and
+  [incremental sharing](../experiments/bursts/INCREMENTAL.md) check costly,
+  tiny, alternating and paused children at the handoff boundaries.
 - [Initial x86 audit](analysis/linux-x86.md) and [flip-queue experiment](../experiments/flip/README.md)
   cover earlier revisions. [Kernel accounting](kernel/README.md) explains why
   counting context switches alone can give the wrong answer.

@@ -2,7 +2,7 @@
 
 [Full medians](width.md) · [3,132 processes](width.csv) ·
 [inputs and binaries](width.json) · [Linux guest](width-host.txt) ·
-[first-batch diagnosis](README.md)
+[first-batch diagnosis](README.md) · [follow-up on cheap groups](INCREMENTAL.md)
 
 For a producer that posts 128 costly children, one more child used to
 change the dispatch policy from several helpers to one 64-task transfer.

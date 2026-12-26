@@ -68,12 +68,20 @@ class PairedStudy(unittest.TestCase):
             lease.diagnostic(["0,0,1,1,2,1,10,20,30"], None)
 
     def test_width_plan_and_delayed_polls(self):
+        previous = boundaries.study()
+        current = boundaries.study(True)
+        self.assertEqual(current.versions["before"], previous.versions["after"])
+        for name, study, length in (("width", previous, 3132), ("followup", current, 3348)):
+            with self.subTest(name=name):
+                self.assertEqual(len(list(run.plan(study))), length)
+                path = Path(__file__).with_name(name + ".csv")
+                with redirect_stdout(StringIO()) as buf:
+                    report.report(path, study)
+                self.assertEqual(buf.getvalue(), path.with_suffix(".md").read_text())
+
+    def test_reject_missing_delay(self):
         study = boundaries.study()
-        self.assertEqual(len(list(run.plan(study))), 3132)
         path = Path(__file__).with_name("width.csv")
-        with redirect_stdout(StringIO()) as buf:
-            report.report(path, study)
-        self.assertEqual(buf.getvalue(), path.with_suffix(".md").read_text())
         with path.open(newline="") as f:
             row = next(r for r in csv.DictReader(f) if r["profile"] == "pause128")
         item = next(i for i in run.plan(study) if i["profile"] == "pause128")

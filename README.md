@@ -14,8 +14,10 @@ three Linux hosts. One-CPU performance varied. Socket echo and uneven
 batches had visible tail-latency regressions. The [sibling burst study](experiments/bursts/README.md)
 measures later changes and explains a cooldown that delayed an unrelated
 request. The [adjacent-width comparison](experiments/bursts/BOUNDARIES.md)
-checks when it makes sense to share a group with idle workers. Use the
-included workloads to check your mix.
+checks when it makes sense to share a group with idle workers. The
+[follow-up](experiments/bursts/INCREMENTAL.md) measures the costs of
+activating many helpers for one extra item. Use the included workloads to
+check your mix.
 
 ## Try it
 
