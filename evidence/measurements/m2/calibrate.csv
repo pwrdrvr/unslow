@@ -1,0 +1,7 @@
+case,iterations,wall_ns,user_us,sys_us,switches,voluntary,involuntary,mach_calls,unix_calls
+control,200000,64916,66,5,0,0,0,1,1
+os_yield,200000,25837750,13686,11438,138,0,138,200001,1
+tokio_yield,200000,31623042,31102,507,6,0,6,1,5
+unslow1_yield,200000,6271375,5993,282,2,0,2,3,3
+unslow4_yield,200000,6290167,6128,219,23,0,23,3,31
+unslow4_idle_8,0,502964583,9,17,1,0,1,2,2

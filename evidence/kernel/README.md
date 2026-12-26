@@ -10,6 +10,11 @@ call and 11 switches. U1 recorded 3 and 3, U4 recorded 3 and 25. The small
 constant counts include measurement activity. Darwin counts come from
 `TASK_EVENTS_INFO`. A switch count cannot recover the number of kernel calls.
 
+The [M2 repeat at 3a56fa5](../measurements/m2/calibrate.csv) again recorded
+200,001 Mach calls for the OS loop, this time with 138 switches. Async
+yields produced 1, 3 and 3 Mach calls for Tokio, U1 and U4. The 32-worker
+idle check charged 26 µs of process CPU over 503 ms.
+
 A [Linux run](linux-calibration.csv) of the same control recorded two context
 switches for the OS loop. A [separate traced replay](linux-yields.txt)
 recorded exactly 200,000 `sched_yield` calls for that process. The three
@@ -68,6 +73,12 @@ unwind paths. An instruction site may execute zero, one or many times.
 | [AMD native](../measurements/amd/native.csv) | 2,941 | 70 | 14 | 0 | 0 |
 | [Graviton generic](../measurements/graviton/generic.csv) | 2,972 | 0 | 0 | 86 | 0 |
 | [Graviton native](../measurements/graviton/native.csv) | 2,948 | 0 | 0 | 0 | 87 |
+
+The [Apple M2 Max binary](../measurements/m2/generic.csv) at the same source
+revision used the corrected parser. Fourteen bodies contained 2,841
+instructions, 65 inline LSE sites and no exclusive or named outlined atomic
+branches. The sole direct clock call was in `Core::offer`. The macOS build
+used a different OS target and compiler from the Linux builds.
 
 The x86 generic CSVs are identical. Eleven body lengths changed on each
 native build despite the unchanged lock totals. Both

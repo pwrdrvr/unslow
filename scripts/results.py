@@ -94,11 +94,16 @@ def table(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--placement", choices=("pinned", "all"), default="pinned")
+    parser.add_argument("--host", choices=[*HOSTS, "m2"], help="report one host (default Linux set)")
+    parser.add_argument("--placement", choices=("pinned", "all"))
     parser.add_argument("--reference", choices=bench.ENGINES, default="tokio")
     parser.add_argument("--csv", action="store_true", help="include trial extrema and event counters")
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args()
+    if args.host == "m2" and args.placement == "pinned":
+        parser.error("macOS measurements do not use CPU affinity")
+    args.placement = args.placement or ("all" if args.host == "m2" else "pinned")
+    hosts = HOSTS if args.host is None else {args.host: HOSTS.get(args.host, "Apple M2 Max")}
     if not args.csv:
         desc = "CPU affinity" if args.placement == "pinned" else "No affinity restriction"
         print(f"# {desc}\n")
@@ -111,7 +116,7 @@ def main():
               "See [method and limits](README.md).")
     writer = None
     counts = defaultdict(Counter)
-    for host, name in HOSTS.items():
+    for host, name in hosts.items():
         path = args.root / host / (args.placement + ".csv")
         with path.open(newline="") as data:
             rows = list(compare(list(csv.DictReader(data)), args.reference))

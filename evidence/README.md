@@ -14,6 +14,8 @@ reproduction. See the [runtime design](../docs/runtime.md) for current policy.
 - [CPU-affinity results](pinned.md) give all the per-host medians at 1, 4 and 8 CPUs.
 - [Unrestricted results](unrestricted.md) keep the same worker budgets and
   allow the OS to schedule extra threads on any guest CPU.
+- [Apple M2 Max](m2.md) covers the same six scheduler orders on macOS
+  with no affinity restriction.
 - [Raw results](measurements/) include the six repetitions, control programs,
   disassembly counts, CPU topology, build hashes and release test summaries.
 - [Initial x86 audit](analysis/linux-x86.md) and [flip-queue experiment](../experiments/flip/README.md)
@@ -45,6 +47,30 @@ used about 12% less CPU on AMD, stayed within 1% on Graviton, and used
 5.5% more on Intel. U1's median move count was zero in all nine rows.
 Tokio also kept most spawn edges local. The counts alone cannot establish
 how much of the difference came from movement, shared state or code generation.
+
+## Apple M2 Max
+
+This [separate series](measurements/m2/all.csv) used the same commit, profiles
+and checksums, with Rust 1.94.1 on [eight performance and four efficiency
+cores](measurements/m2/machine.txt). The machine was reserved for the run.
+macOS chose thread placement across all cores. A budget of one here can
+therefore use additional CPU for the injector, coordinator or I/O driver.
+The following chain medians use the same Tokio / U1 / U4 order.
+
+| Budget | Process CPU ns/job | Million jobs/s | p99 µs |
+| ---: | ---: | ---: | ---: |
+| 1 | 356 / 262 / 269 | 2.81 / 3.82 / 3.74 | 19.88 / 15.56 / 16.56 |
+| 4 | 2,108 / 310 / 336 | 1.88 / 12.33 / 10.78 | 38.79 / 5.17 / 5.67 |
+| 8 | 3,863 / 433 / 462 | 2.00 / 15.16 / 14.26 | 38.31 / 4.92 / 4.79 |
+
+Across [all 21 settings](m2.md), U1 met the screen below 14 times, U4
+13 times. Both had six losses. At budget one, U1 fanout throughput rose
+29% while p99 worsened 48%. At budget eight, U1 echo charged 36% more CPU
+and p99 grew 22%. U1 skew throughput rose 7% while p99.9 grew from 247 to
+618 µs. The [rescue probe](measurements/m2/rescue.csv) reported 100/100
+successful receives whenever Unslow had another worker, with
+p99 delays between 1.14 and 1.17 ms. Each one-physical-worker control ran
+five times at this revision. Tokio had no successful receives at any budget.
 
 ## Tradeoffs
 
@@ -182,6 +208,7 @@ cost per job, context switches, transfer causes and observed thread changes.
 python3 -B -m unittest discover -s scripts
 python3 -B scripts/results.py
 python3 -B scripts/results.py --placement all
+python3 -B scripts/results.py --host m2
 python3 -B scripts/results.py --csv > summary.csv
 python3 -B scripts/bench.py --summary evidence/measurements/amd/pinned.csv
 ```

@@ -20,6 +20,14 @@ class Study(unittest.TestCase):
                     self.assertTrue(all(row["jobs_sec_ratio"] == 1
                                         for row in entries if row["engine"] == "tokio"))
 
+    def test_mac_also_has_all_six_orders_and_darwin_counters(self):
+        with (results.ROOT / "m2" / "all.csv").open() as file:
+            entries = list(results.compare(list(csv.DictReader(file))))
+        self.assertEqual(len(entries), 63)
+        for row in entries:
+            self.assertGreaterEqual(row["mach_calls"], 0)
+            self.assertGreaterEqual(row["unix_calls"], 0)
+
     def test_exclude_truncated_or_reordered_study(self):
         for key, value in (("trial", "6"), ("budget", "8"), ("profile", "echo")):
             with self.subTest(key=key), self.assertRaises(ValueError):
