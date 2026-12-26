@@ -2,6 +2,8 @@
 
 use crate::context;
 use crate::scheduler::Core;
+#[cfg(feature = "tokio")]
+use crate::scheduler::IoGate;
 use crate::task::{JoinHandle, accepted_or_cancelled};
 use std::future::Future;
 use std::io;
@@ -35,6 +37,8 @@ pub struct Builder {
     overload: usize,
     #[cfg(feature = "tokio")]
     drivers: bool,
+    #[cfg(feature = "tokio")]
+    io_batching: bool,
 }
 
 impl Default for Builder {
@@ -58,6 +62,8 @@ impl Builder {
             overload: 32,
             #[cfg(feature = "tokio")]
             drivers: false,
+            #[cfg(feature = "tokio")]
+            io_batching: false,
         }
     }
 
@@ -132,6 +138,19 @@ impl Builder {
         self
     }
 
+    /// Let a single owner drain a busy readiness queue between driver waits.
+    ///
+    /// Off by default. Has an effect only with `enable_all()` and one queue
+    /// owner. Workers are notified immediately. When the driver itself wakes
+    /// a task into a backlog of at least 24, it can request one 64 µs wait
+    /// before reentering the reactor. This can reduce TCP wakeups but delay
+    /// unrelated timers or I/O. OS scheduling can extend the wait.
+    #[cfg(feature = "tokio")]
+    pub fn io_batching(&mut self, enabled: bool) -> &mut Self {
+        self.io_batching = enabled;
+        self
+    }
+
     fn config(&self) -> io::Result<Config> {
         let cpu_budget = self.budget.or(self.workers).unwrap_or_else(|| {
             thread::available_parallelism()
@@ -175,12 +194,22 @@ impl Builder {
     pub fn build(&self) -> io::Result<Runtime> {
         let config = self.config()?;
         #[cfg(feature = "tokio")]
-        let driver = self.drivers.then(Driver::new).transpose()?;
+        let gate = (self.drivers && self.io_batching && config.owners == 1)
+            .then(|| Arc::new(IoGate::default()));
+        #[cfg(feature = "tokio")]
+        let driver = self
+            .drivers
+            .then(|| Driver::new(gate.clone()))
+            .transpose()?;
         let core = Core::new(
             config,
             #[cfg(feature = "tokio")]
             driver.as_ref().map(|d| d.handle.clone()),
         );
+        #[cfg(feature = "tokio")]
+        if let Some(gate) = gate {
+            core.bind_io(gate);
+        }
         let mut runtime = Runtime {
             handle: Handle { core: core.clone() },
             threads: Vec::with_capacity(core.config.workers + 1),
@@ -371,6 +400,8 @@ pub struct Metrics {
     pub activations: u64,
     /// Entries into a worker condition wait.
     pub parks: u64,
+    /// Requested driver waits to let a single owner drain a readiness batch.
+    pub io_waits: u64,
     /// Active coordinator samples.
     pub coordinator_checks: u64,
     /// Cross-queue transfers, each of up to 256 tasks.
@@ -407,16 +438,17 @@ struct Driver {
 
 #[cfg(feature = "tokio")]
 impl Driver {
-    fn new() -> io::Result<Self> {
+    fn new(gate: Option<Arc<IoGate>>) -> io::Result<Self> {
         let (ready, receive) = std::sync::mpsc::sync_channel(1);
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let thread = thread::Builder::new()
             .name("unslow-io".into())
             .spawn(move || {
-                match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
+                let mut builder = tokio::runtime::Builder::new_current_thread();
+                if let Some(gate) = gate {
+                    builder.on_thread_park(move || gate.before_park());
+                }
+                match builder.enable_all().build() {
                     Ok(rt) => {
                         let _ = ready.send(Ok(rt.handle().clone()));
                         let _ = rt.block_on(stopped);

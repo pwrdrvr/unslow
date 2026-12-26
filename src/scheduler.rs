@@ -1,4 +1,8 @@
 mod burst;
+#[cfg(feature = "tokio")]
+mod io_batch;
+#[cfg(feature = "tokio")]
+pub(crate) use io_batch::IoGate;
 
 use crate::lock;
 use crate::runtime::{Config, Metrics};
@@ -137,6 +141,8 @@ struct Queue {
     received: bool,
     burst: burst::Burst,
     wide: Wide,
+    #[cfg(feature = "tokio")]
+    io: Option<Box<io_batch::Batch>>,
     stats: Metrics,
 }
 
@@ -388,6 +394,10 @@ impl Lane {
             },
             true,
         );
+        #[cfg(feature = "tokio")]
+        if let Some(batch) = &q.io {
+            batch.ready(q.depth());
+        }
         self.start(&mut q);
     }
 
@@ -493,6 +503,8 @@ impl Lane {
                 if q.active {
                     q.burst.invalidate();
                     q.active = false;
+                    #[cfg(feature = "tokio")]
+                    q.signal_driver();
                     if self.monitored() {
                         self.watch.idle(self.id);
                     }
@@ -654,6 +666,7 @@ impl Core {
             m.max_queue = m.max_queue.max(q.stats.max_queue);
             m.activations += q.stats.activations;
             m.parks += q.stats.parks;
+            m.io_waits += q.stats.io_waits;
             m.batches += q.stats.batches;
             m.handoffs += q.stats.handoffs;
             m.overload_moves += q.stats.overload_moves;
@@ -678,6 +691,8 @@ impl Core {
         for lane in &self.lanes {
             let mut q = lock(&lane.queue);
             q.closed = true;
+            #[cfg(feature = "tokio")]
+            q.signal_driver();
             lane.receive(&mut q, false);
             let live = std::mem::take(&mut q.live);
             let fifo = std::mem::take(&mut q.fifo);
