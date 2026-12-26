@@ -94,6 +94,36 @@ fn the_second_sample_distinguishes_a_cheap_start_from_a_cheap_group() {
 }
 
 #[test]
+fn a_busy_idle_index_allows_one_recheck_after_two_more_turns() {
+    for miss_twice in [false, true] {
+        let core = pool(3);
+        submit(&core, 32);
+        let mut polled = Vec::new();
+        {
+            let mut src = lock(&core.lanes[0].queue);
+            core.after_poll(&mut src, 0);
+            for attempt in 0..2 {
+                for _ in 0..2 {
+                    polled.push(src.pop().unwrap());
+                    src.stats.polls += 1;
+                }
+                assert_eq!(src.stats.polls, src.burst.check_turn);
+                let sample = src.burst.sample.take().unwrap();
+                let now = sample.start + COSTLY * (attempt + 1);
+                let _busy = (attempt == 0 || miss_twice).then(|| lock(&core.watch.idle));
+                core.finish_sample(&mut src, 0, sample, now);
+                assert_eq!(src.burst.sample.is_some(), attempt == 0);
+            }
+            assert_eq!(src.stats.batches, if miss_twice { 0 } else { 2 });
+        }
+        for item in polled {
+            item.task.close();
+        }
+        core.close();
+    }
+}
+
+#[test]
 fn a_busy_producer_keeps_the_block_estimate_from_a_previous_wide_group() {
     let core = pool(4);
     lock(&core.lanes[0].queue).wide.peak = 512;
@@ -177,17 +207,22 @@ fn only_a_lone_new_external_root_can_share_during_a_receiver_lease() {
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Arrival {
         Fresh,
+        OlderQueued,
         OlderSibling,
         Woken,
         Migrated,
     }
 
-    for arrival in [
-        Arrival::Fresh,
-        Arrival::OlderSibling,
-        Arrival::Woken,
-        Arrival::Migrated,
-    ] {
+    for (coordinator, arrival) in [false, true].into_iter().flat_map(|coordinator| {
+        [
+            Arrival::Fresh,
+            Arrival::OlderQueued,
+            Arrival::OlderSibling,
+            Arrival::Woken,
+            Arrival::Migrated,
+        ]
+        .map(move |arrival| (coordinator, arrival))
+    }) {
         let core = pool(3);
         let lane = &core.lanes[0];
         let now = Instant::now();
@@ -195,6 +230,10 @@ fn only_a_lone_new_external_root_can_share_during_a_receiver_lease() {
             let mut q = lock(&lane.queue);
             q.received = true;
             q.last_move = Some(now);
+            q.driver_polling = false;
+            // next() also checks the inbox on this turn with an older
+            // task present. Exercise both ways of appending to that FIFO.
+            q.stats.polls = 16;
         }
         let saved = Arc::new(std::sync::Mutex::new(None));
         let waiter = saved.clone();
@@ -203,18 +242,34 @@ fn only_a_lone_new_external_root_can_share_during_a_receiver_lease() {
             Poll::<()>::Pending
         });
         if arrival == Arrival::Migrated {
-            assert!(core.submit(Some(1), root).is_ok());
-            let mut src = lock(&core.lanes[1].queue);
+            // Even a root originally tagged as isolated loses eligibility
+            // when another worker takes it before its first poll.
+            let other = &core.lanes[1];
+            assert!(other.inject(root, &core.stopping).is_ok());
+            let mut src = lock(&other.queue);
+            src.received = true;
+            other.receive(&mut src, false);
+            assert!(src.fifo.front().unwrap().isolated_root);
             let mut dst = lock(&lane.queue);
             Balancer::send(&mut src, lane, &mut dst, Reason::Stall, 1, now);
         } else {
-            if arrival == Arrival::OlderSibling {
+            if matches!(arrival, Arrival::OlderQueued | Arrival::OlderSibling) {
                 assert!(lane.inject(async {}, &core.stopping).is_ok());
+            }
+            if arrival == Arrival::OlderQueued {
+                lane.receive(&mut lock(&lane.queue), false);
             }
             assert!(lane.inject(root, &core.stopping).is_ok());
         }
+        if coordinator {
+            Balancer::new(core.lanes.len()).check(&core, now);
+            assert!(!lane.pending.load(Acquire));
+        }
         let mut task = lane.next(0, &core, None).unwrap();
-        if arrival == Arrival::OlderSibling || arrival == Arrival::Woken {
+        if matches!(
+            arrival,
+            Arrival::OlderQueued | Arrival::OlderSibling | Arrival::Woken
+        ) {
             assert!(task.run(0).is_none());
             if arrival == Arrival::Woken {
                 lock(&saved).take().unwrap().wake();
@@ -227,7 +282,11 @@ fn only_a_lone_new_external_root_can_share_during_a_receiver_lease() {
             core.after_poll(&mut src, 0);
             assert!(src.burst.sample.is_some(), "{arrival:?}");
             core.share(&mut src, 0, now);
-            assert_eq!(src.burst.shared, arrival == Arrival::Fresh, "{arrival:?}");
+            assert_eq!(
+                src.burst.shared,
+                arrival == Arrival::Fresh,
+                "coordinator={coordinator}, {arrival:?}"
+            );
             if arrival != Arrival::Fresh {
                 // Changing only the observed time allows ordinary sharing.
                 core.share(&mut src, 0, now + core.config.cooldown);
@@ -238,6 +297,46 @@ fn only_a_lone_new_external_root_can_share_during_a_receiver_lease() {
         core.close();
         assert_eq!(core.metrics().live, 0);
     }
+}
+
+#[test]
+fn a_hot_wake_cannot_take_a_queued_roots_first_turn() {
+    let core = pool(2);
+    let lane = &core.lanes[0];
+    let saved = Arc::new(std::sync::Mutex::new(None));
+    let waiter = saved.clone();
+    let task = std::future::poll_fn(move |cx| {
+        *lock(&waiter) = Some(cx.waker().clone());
+        std::task::Poll::<()>::Pending
+    });
+    assert!(lane.inject(task, &core.stopping).is_ok());
+    assert!(lane.next(0, &core, None).unwrap().run(0).is_none());
+    let now = Instant::now();
+    {
+        let mut q = lock(&lane.queue);
+        q.driver_polling = false;
+        q.received = true;
+        q.last_move = Some(now);
+    }
+    assert!(lane.inject(async {}, &core.stopping).is_ok());
+    Balancer::new(2).check(&core, now);
+    assert!(!lane.pending.load(Acquire));
+    lock(&saved).take().unwrap().wake();
+    let woken = lane.next(0, &core, None).unwrap();
+    {
+        let q = lock(&lane.queue);
+        assert_ne!(q.burst.external_turn, Some(q.stats.polls));
+        assert!(q.fifo.front().unwrap().isolated_root);
+    }
+    woken.close();
+    let root = lane.next(0, &core, None).unwrap();
+    {
+        let q = lock(&lane.queue);
+        assert_eq!(q.burst.external_turn, Some(q.stats.polls));
+    }
+    root.close();
+    core.close();
+    assert_eq!(core.metrics().live, 0);
 }
 
 #[test]

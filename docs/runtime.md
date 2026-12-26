@@ -139,6 +139,11 @@ original count. New arrivals cannot increase it. Transfers, driver changes
 and parking invalidate offers. Refills expire after 16 ms and do not renew
 the source cooldown.
 
+If a costly two-turn sample cannot enlist any helper, the owner can
+try once more after two additional turns of useful work. For example,
+another worker might be updating the idle list. Even one successful
+invitation ends this retry path. No extra worker wakes up to look for work.
+
 The original group therefore bounds both the work and the number of
 checks. There is no separate list of tasks that shutdown or stall rescue
 could overlook. The [unit tests](../src/scheduler/burst/tests.rs) exercise
@@ -150,8 +155,11 @@ One receiver lease exception matters when independent requests arrive in
 succession. An owner may have helped with a previous request and returned
 to an empty queue. If it takes one external root directly from an otherwise
 empty inbox, that root's **first** poll can offer its own newly spawned
-siblings. All the normal depth and service tests still apply. A buffered
-batch, a migrated parent or a subsequent wake does not qualify. This keeps
+siblings. The item retains its eligibility when the coordinator drains
+the inbox first. The worker checks it again on dequeue, so an intervening
+wake cannot claim the exception. All the normal depth and service tests
+still apply. A buffered batch, a migrated parent or a subsequent wake
+does not qualify. This keeps
 an unrelated request from waiting for the previous group's cooldown while
 protecting previously moved tasks from bouncing back.
 

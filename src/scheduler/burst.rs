@@ -231,6 +231,16 @@ impl Core {
         if !src.burst.shared {
             if service == Service::Costly {
                 self.share(src, owner, now);
+                // A concurrent park can make the idle index briefly busy.
+                // Do two more useful turns before one last attempt. Neither
+                // a partial success nor a fourth-turn miss can rearm it.
+                if !src.burst.shared
+                    && src.stats.polls.wrapping_sub(src.burst.generation) == 2
+                    && src.burst.remaining >= 2 * PAIR
+                {
+                    src.burst.sample = Some(sample);
+                    src.burst.check_turn = src.stats.polls.wrapping_add(2);
+                }
             } else if service == Service::Ordinary
                 && sample.width >= 2 * BLOCK
                 && src.burst.remaining >= BLOCK

@@ -90,6 +90,7 @@ struct Ready {
     epoch: u64,
     placed: u32,
     moved: Option<Reason>,
+    isolated_root: bool,
 }
 
 #[derive(Default)]
@@ -326,12 +327,9 @@ impl Lane {
         std::mem::swap(&mut inbox.jobs, &mut batch);
         self.pending.store(false, Release);
         drop(inbox);
-        if parking && q.received && batch.len() == 1 {
-            // next() takes this single external root immediately under
-            // the same lock. No older item can claim its producer turn.
-            debug_assert_eq!(q.depth(), 0);
-            q.burst.external_turn = Some(q.stats.polls.wrapping_add(1));
-        }
+        // The coordinator can drain an inbox before the driver wakes up.
+        // A hot wake can overtake the root before its first poll.
+        let isolated_root = q.received && batch.len() == 1 && q.depth() == 0;
         let placed = (self.id + self.stride * q.driver) as u32;
         q.stats.spawns += batch.len() as u64;
         for task in batch.drain(..) {
@@ -341,6 +339,7 @@ impl Lane {
                     epoch: 0,
                     placed,
                     moved: None,
+                    isolated_root,
                 },
                 false,
             );
@@ -385,6 +384,7 @@ impl Lane {
                 epoch: 0,
                 placed: placed as u32,
                 moved: None,
+                isolated_root: false,
             },
             true,
         );
@@ -452,6 +452,7 @@ impl Lane {
                     epoch: 0,
                     placed,
                     moved: None,
+                    isolated_root: false,
                 },
                 false,
             );
@@ -484,6 +485,8 @@ impl Lane {
                             Reason::Delay => q.stats.delay_moves += 1,
                             Reason::Stall => q.stats.stall_moves += 1,
                         }
+                    } else if ready.isolated_root && ready.moved.is_none() && q.depth() == 0 {
+                        q.burst.external_turn = Some(q.stats.polls);
                     }
                     return Some(ready.task);
                 }
@@ -573,6 +576,7 @@ impl Core {
                 epoch: 0,
                 placed: placed as u32,
                 moved: None,
+                isolated_root: false,
             },
             true,
         );
