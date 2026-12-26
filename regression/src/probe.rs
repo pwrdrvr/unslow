@@ -138,9 +138,9 @@ async fn inject(rounds: usize) -> Samples {
             let due = start + Duration::from_micros(i as u64 * 100);
             std::thread::sleep(due.saturating_duration_since(Instant::now()));
             let tx = tx.clone();
-            handle.spawn(async move {
+            drop(handle.spawn(async move {
                 tx.send(due.elapsed().as_nanos() as u64).unwrap();
-            });
+            }));
         }
     });
     let mut samples = Samples::default();

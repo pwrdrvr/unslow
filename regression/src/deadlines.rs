@@ -26,22 +26,22 @@ pub(crate) async fn after_cap(rounds: usize, width: usize) -> Vec<u64> {
     for _ in 0..rounds {
         let sender = tx.clone();
         let (done, wait) = oneshot::channel();
-        tokio::spawn(async move {
-            tokio::spawn(async move {
-                tokio::spawn(async move {
-                    tokio::spawn(async move {
+        drop(tokio::spawn(async move {
+            drop(tokio::spawn(async move {
+                drop(tokio::spawn(async move {
+                    drop(tokio::spawn(async move {
                         // Let any searcher from the remote submission settle.
                         burn(30);
                         sender.send(Instant::now()).unwrap();
                         if width == 2 {
-                            tokio::spawn(async {});
+                            drop(tokio::spawn(async {}));
                         }
                         burn(200);
                         done.send(()).unwrap();
-                    });
-                });
-            });
-        });
+                    }));
+                }));
+            }));
+        }));
         samples.push(replies.recv().await.unwrap());
         wait.await.unwrap();
     }

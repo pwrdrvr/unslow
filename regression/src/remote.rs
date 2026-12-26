@@ -19,21 +19,21 @@ fn busy(load: &Load) {
 }
 
 fn repeat(load: Arc<Load>, done: tokio::sync::oneshot::Sender<()>) {
-    tokio::spawn(async move {
+    drop(tokio::spawn(async move {
         if load.stop.load(Relaxed) {
             let _ = done.send(());
         } else {
             busy(&load);
             repeat(load, done);
         }
-    });
+    }));
 }
 
 fn chain(n: usize, done: tokio::sync::oneshot::Sender<()>) {
     if n == 0 {
         done.send(()).unwrap();
     } else {
-        tokio::spawn(async move { chain(n - 1, done) });
+        drop(tokio::spawn(async move { chain(n - 1, done) }));
     }
 }
 
@@ -67,7 +67,7 @@ pub(super) fn run(
         done.push(rx);
         let load = load.clone();
         let yield_load = case == "busy1";
-        rt.spawn(async move {
+        drop(rt.spawn(async move {
             start.send(()).unwrap();
             if yield_load {
                 while !load.stop.load(Relaxed) {
@@ -78,7 +78,7 @@ pub(super) fn run(
             } else {
                 repeat(load, tx);
             }
-        });
+        }));
     }
     for start in starts {
         rt.block_on(start).unwrap();
@@ -92,9 +92,9 @@ pub(super) fn run(
         let start = Instant::now();
         if case == "chain" {
             let (tx, rx) = tokio::sync::oneshot::channel();
-            rt.spawn(async move {
+            drop(rt.spawn(async move {
                 chain(width, tx);
-            });
+            }));
             rt.block_on(rx).unwrap();
         } else if case == "local" {
             rt.block_on(rt.spawn(async move {
