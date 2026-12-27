@@ -164,6 +164,14 @@ pub(crate) fn local_worker(core: &Arc<Core>) -> Option<usize> {
     inspect(|c| c.physical.worker(core)).flatten()
 }
 
+pub(crate) fn primary_worker(core: &Arc<Core>) -> Option<usize> {
+    inspect(|c| match &c.physical {
+        Physical::Worker(home, id) if Arc::ptr_eq(home, core) => Some(*id),
+        _ => None,
+    })
+    .flatten()
+}
+
 pub(crate) fn on_worker(core: *const Core) -> bool {
     inspect(|c| matches!(&c.physical, Physical::Worker(home, _) | Physical::Helper(home, _) if Arc::as_ptr(home) == core))
         .unwrap_or(false)
@@ -225,6 +233,9 @@ pub(crate) enum Scope {
 }
 
 pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
+    if matches!(scope, Scope::BlockOn | Scope::Synchronous) {
+        Core::end_external_burst();
+    }
     #[cfg(feature = "tokio")]
     let driver = handle.core.driver.as_ref().map(|h| h.enter());
     EnterGuard {
@@ -369,7 +380,7 @@ pub(crate) fn root_owner(core: &Core, next: impl Fn() -> usize) -> usize {
         admission.set(a);
         a.owner
     })
-    .unwrap_or_else(next)
+    .unwrap_or_else(|| core.external_owner(next))
 }
 
 // Avoid a contended reference-count operation on every nested spawn.

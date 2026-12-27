@@ -16,8 +16,9 @@ pub(super) struct Worker {
     parks: u64,
     wakeups: u64,
     empty: u64,
-    since: Option<Instant>,
+    pub(super) since: Option<Instant>,
     busy: Duration,
+    pub(super) exchange: Option<super::rejoin::Exchange>,
 }
 
 impl Worker {

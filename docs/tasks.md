@@ -17,7 +17,7 @@ represent the single scheduled poll.
 | `NOTIFIED` | Scheduled | Coalesce with the existing request. |
 | `RUNNING` | One worker | Record `NOTIFIED` for that worker. |
 | `RUNNING \| NOTIFIED` | One worker | Keep one outstanding request. |
-| Empty | Suspended | The first waker sets `NOTIFIED` and enqueues on the current owner. |
+| Empty | Suspended | The first waker sets `NOTIFIED` and owns one enqueue. |
 | `DONE`, with any other bits | Finished | No enqueue. |
 
 The worker claims `RUNNING` by compare-and-exchange. A wake is an
@@ -26,6 +26,12 @@ stores its lane number before releasing the task. If a wake races a pending
 return, the transition to empty either succeeds first, leaving the enqueue
 to the waker, or fails. In the latter case the poll owner can consume the
 outstanding wake by transferring its current reference to the queue.
+
+The one enqueue normally goes to the last poll owner. For a displaced task,
+[peer recovery](runtime.md#when-work-moves) can instead put that reference
+on the sender's empty queue. If this fails, the sender releases its queue
+lock before forwarding the reference. Only a successful `RUNNING` claim
+changes the poll owner. The original registry still owns suspended tasks.
 Cancellation adds `CANCEL` and a notification. The same state transitions
 prevent an abort from dropping a future in the middle of a poll.
 

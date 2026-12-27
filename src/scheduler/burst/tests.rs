@@ -16,6 +16,7 @@ fn pool(owners: usize) -> Arc<Core> {
         delay: Duration::from_millis(1),
         cooldown: Duration::from_millis(1),
         overload: 32,
+        peer_recovery: true,
         #[cfg(feature = "tokio")]
         max_blocking: None,
     };

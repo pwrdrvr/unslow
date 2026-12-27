@@ -61,7 +61,14 @@ measurements](../compat/tokio/TURNS.md).
 
 ## From admission to completion
 
-1. External roots start round-robin. During `Runtime::block_on`, a caller
+1. External roots start round-robin. Outside any entered runtime, a producer
+   checks whether its previous inbox still has pending work. If the latest
+   observation and at least eight of the last 32 are positive, the producer
+   can reuse that owner. The group cap starts at two. Every 16 submissions
+   it grows with the number issued per owner, up to the smaller of 32 and
+   the overload threshold. A sampling interval of at least the queue delay
+   (default 500 µs) clears the history. A synchronous `enter()` keeps
+   round-robin placement. During `Runtime::block_on`, a caller
    issuing at least the overload threshold of submissions in a single poll
    switches to groups of up to 32 per owner, also for the next poll.
    Each task is published immediately. The owner swaps its empty buffer
@@ -71,8 +78,9 @@ measurements](../compat/tokio/TURNS.md).
    turns and before parking.
 2. A nested spawn takes the current owner's queue mutex and places the
    child in its hot slot. An older hot entry goes to the FIFO tail. A
-   wake after suspension uses the most recent poll owner, regardless of
-   which thread woke the task. A worker takes at most three consecutive
+   wake after suspension normally uses the most recent poll owner. The
+   reciprocal wake rule below can change the next placement. A worker takes
+   at most three consecutive
    hot entries when FIFO work is waiting. Spawning never polls the child
    synchronously.
 3. The worker releases the lock before polling. A wake during a poll sets a
@@ -91,9 +99,9 @@ measurements](../compat/tokio/TURNS.md).
 
 ## When work moves
 
-There are two ways to move ready tasks. A reserve can take over a whole
-queue, or an owner can transfer a bounded batch to a different owner.
-Only the stalled-poll path can use a non-idle recipient.
+A reserve can take over a whole queue, or an owner can transfer a bounded
+batch to a different owner. Only stall rescue can send a batch to a busy
+recipient. The sender of a wake has a separate option on its own empty queue.
 
 | Evidence | Default | Action |
 | --- | --- | --- |
@@ -102,6 +110,16 @@ Only the stalled-poll path can use a non-idle recipient.
 | One poll fills an empty queue | At least 32 new siblings by default, plus a service sample | Keep cheap work local, send ordinary blocks or invite up to seven idle owners to share a costly group. |
 | Sustained burst inside a poll | At least 128 ready and at least the configured pressure threshold | At multiples of 32, try an advertised idle owner. A fresh producer can defer this choice up to one block per participant, then offer several blocks at once. |
 | Unchanged poll with ready work behind it | At least 500 µs since observation | Prefer an idle reserve of the same owner. Otherwise try an idle owner, an unused reserve on another stalled queue, or a progressing owner. Include the hot slot and allow even a singleton to escape. |
+| Displaced peer waking a parked sender | At least eight reciprocal replies, at least 500 µs total waiting for dispatch and an expired lease | Place the peer on the sender's otherwise empty queue when the sender next wakes it. |
+
+Peer recovery matches both task IDs, the peer's current owner and the
+sender's last transfer. A qualifying reply starts a busy interval and the
+first poll must wake the same displaced peer. The sender tries only its own
+queue, with no waiting for a lock. The previous owner handles the wake if
+that attempt fails. `peer_moves` counts completed changes at dequeue and
+is included in `delay_moves`. Recovery leaves the stall cooldown unchanged.
+If the sender switches to a synchronous wait, it can need another rescue.
+Set `Builder::peer_recovery(false)` to disable this behavior.
 
 The coordinator samples at 250 µs while active. It tries queue locks without
 waiting for slow owners. It rechecks the move conditions under both locks.

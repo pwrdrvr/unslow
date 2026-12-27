@@ -71,8 +71,7 @@ pub(super) fn enter(id: NonZeroU64) -> Running {
     replace(Some(id))
 }
 
-#[cfg(feature = "tokio")]
-pub(super) fn current() -> Option<NonZeroU64> {
+pub(crate) fn current() -> Option<NonZeroU64> {
     RUNNING.get()
 }
 

@@ -1,7 +1,7 @@
 //! Explicit blocking sections. No fallback helper participates in ordinary
 //! balancing. A worker that enters a section keeps its current task pinned.
 
-use super::{Core, Lane, Queue, Ready, Reason};
+use super::{Core, Lane, Queue, Ready};
 use crate::context::{self, Scope};
 use crate::lock;
 use crate::runtime::Handle;
@@ -136,11 +136,7 @@ impl Lane {
                     q.stats.polls += 1;
                     let slot = q.driver;
                     q.workers[slot].polls += 1;
-                    match ready.moved.unwrap_or(Reason::Stall) {
-                        Reason::Stall => q.stats.stall_moves += 1,
-                        Reason::Delay => q.stats.delay_moves += 1,
-                        Reason::Overload => q.stats.overload_moves += 1,
-                    }
+                    q.record_move(ready.moved);
                     drop(q);
                     let yielded = ready.task.run(self.id);
                     q = lock(&self.queue);

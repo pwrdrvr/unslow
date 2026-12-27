@@ -1,9 +1,11 @@
 # Unslow
 
-An experimental Rust executor for ordinary `Send` futures. Each spawned task
-inherits its parent's queue. An external wake returns to that queue. Idle
-workers wait on condition variables. A coordinator only intervenes on observed
-queue pressure, queue age, or a stalled poll with work waiting behind it.
+An experimental Rust executor for ordinary `Send` futures. Nested tasks
+inherit their parent's queue. External wakes return to the last poll owner.
+Idle workers park. A coordinator moves work on observed queue pressure,
+queue age, or a stalled poll with work waiting behind it. If a transfer
+separates two tasks that repeatedly wait for each other's replies, a sender
+can [bring its peer back](docs/runtime.md#when-work-moves).
 
 The [Tokio compatibility check](compat/tokio/README.md) runs unchanged
 application and test sources with a dependency alias. On Linux, 1,543

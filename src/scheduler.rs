@@ -1,9 +1,11 @@
 mod blocking;
 mod burst;
 pub(crate) mod current_thread;
+mod external;
 #[cfg(feature = "tokio")]
 mod io_batch;
 mod metrics;
+mod rejoin;
 #[cfg(feature = "tokio")]
 pub(crate) use io_batch::IoGate;
 
@@ -98,6 +100,7 @@ impl Registry {
 enum Reason {
     Overload,
     Delay,
+    Peer,
     Stall,
 }
 
@@ -170,6 +173,18 @@ struct Queue {
 }
 
 impl Queue {
+    fn record_move(&mut self, reason: Option<Reason>) {
+        match reason.unwrap_or(Reason::Stall) {
+            Reason::Peer => {
+                self.stats.delay_moves += 1;
+                self.stats.peer_moves += 1;
+            }
+            Reason::Overload => self.stats.overload_moves += 1,
+            Reason::Delay => self.stats.delay_moves += 1,
+            Reason::Stall => self.stats.stall_moves += 1,
+        }
+    }
+
     fn reserve(&self) -> Option<usize> {
         self.superseded
             .iter()
@@ -458,7 +473,7 @@ impl Lane {
         self.stride > 1 || self.signals.len() > 1
     }
 
-    fn push(&self, task: Job) {
+    fn push(&self, task: Job, wake: bool) {
         let mut q = lock(&self.queue);
         if q.closed {
             // Only an idle -> notified transition gets here. Idle tasks
@@ -466,6 +481,9 @@ impl Lane {
             // and will close it in its sweep. Closing here would recurse
             // through an arbitrarily deep chain of join waiters.
             return;
+        }
+        if !q.active && q.workers[q.driver].exchange.is_some() {
+            q.response(wake, task.id());
         }
         let placed = self.id + self.stride * q.driver;
         if crate::context::on_worker(self.core.as_ptr()) {
@@ -496,11 +514,21 @@ impl Lane {
         }
     }
 
-    pub fn enqueue(&self, owner: usize, task: Job) {
+    // The successful idle-to-notified transition owns one queue entry.
+    // A failed relocation must forward exactly that entry to its prior
+    // owner. The task's registry never changes lanes.
+    pub fn enqueue(&self, owner: usize, task: Job, wake: bool) {
         if owner == self.id {
-            self.push(task);
+            self.push(task, wake);
         } else if let Some(core) = self.core.upgrade() {
-            core.lanes[owner].push(task);
+            let fallback = if wake && core.config.peer_recovery {
+                self.rejoin(&core, owner, task)
+            } else {
+                Err(task)
+            };
+            if let Err(task) = fallback {
+                core.lanes[owner].push(task, wake);
+            }
         }
     }
 
@@ -589,11 +617,7 @@ impl Lane {
                     q.stats.polls += 1;
                     q.workers[slot].dispatch();
                     if ready.placed as usize != worker {
-                        match ready.moved.unwrap_or(Reason::Stall) {
-                            Reason::Overload => q.stats.overload_moves += 1,
-                            Reason::Delay => q.stats.delay_moves += 1,
-                            Reason::Stall => q.stats.stall_moves += 1,
-                        }
+                        q.record_move(ready.moved);
                     } else if ready.isolated_root && ready.moved.is_none() && q.depth() == 0 {
                         q.burst.external_turn = Some(q.stats.polls);
                     }
@@ -888,6 +912,7 @@ impl Core {
             m.overload_moves += q.stats.overload_moves;
             m.delay_moves += q.stats.delay_moves;
             m.stall_moves += q.stats.stall_moves;
+            m.peer_moves += q.stats.peer_moves;
         }
         m
     }

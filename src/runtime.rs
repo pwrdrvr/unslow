@@ -82,6 +82,7 @@ pub(crate) struct Config {
     pub delay: Duration,
     pub cooldown: Duration,
     pub overload: usize,
+    pub peer_recovery: bool,
     #[cfg(feature = "tokio")]
     pub(crate) max_blocking: Option<usize>,
 }
@@ -121,6 +122,7 @@ pub struct Builder {
     delay: Duration,
     cooldown: Duration,
     overload: usize,
+    peer_recovery: bool,
     #[cfg(feature = "tokio")]
     drivers: Drivers,
     #[cfg(feature = "tokio")]
@@ -162,6 +164,7 @@ impl Builder {
             threads: Threads::default(),
             inbox_interval: 16,
             fifo_only: false,
+            peer_recovery: true,
             budget: None,
             workers: None,
             multiplier: 4,
@@ -268,6 +271,20 @@ impl Builder {
     /// Oldest queued age permitting a split when at least two items wait.
     pub fn queue_delay(&mut self, duration: Duration) -> &mut Self {
         self.delay = duration;
+        self
+    }
+
+    /// Let a sender bring a displaced peer to its otherwise empty queue.
+    /// Requires at least eight reciprocal wakes after parking, cumulative
+    /// time waiting for dispatch of at least [`Self::queue_delay`] and an
+    /// expired transfer cooldown. Enabled by default. Has no effect with
+    /// only one owner.
+    ///
+    /// Consider disabling this if a pair switches to synchronous replies.
+    /// Blocking on the next reply can then require another stall rescue.
+    /// A running poll cannot be preempted.
+    pub fn peer_recovery(&mut self, enabled: bool) -> &mut Self {
+        self.peer_recovery = enabled;
         self
     }
 
@@ -395,6 +412,7 @@ impl Builder {
             delay: self.delay,
             cooldown: self.cooldown,
             overload: self.overload,
+            peer_recovery: self.peer_recovery,
             #[cfg(feature = "tokio")]
             max_blocking: self.drivers.max_blocking,
         })
@@ -735,6 +753,7 @@ impl Handle {
 
 /// Cumulative counters plus current queue and task gauges. A move is counted
 /// at dequeue on a different physical worker from the enqueue placement.
+/// A displaced peer starts with its previous owner as the placement.
 #[derive(Clone, Debug, Default)]
 pub struct Metrics {
     // Queue-local accumulators never hold a reference back to the scheduler.
@@ -779,6 +798,9 @@ pub struct Metrics {
     pub delay_moves: u64,
     /// Items rescued from a stalled driver.
     pub stall_moves: u64,
+    /// Subset of [`Self::delay_moves`] from reciprocal wakeups of displaced
+    /// tasks. Counted at dequeue. Already included in [`Self::moves`].
+    pub peer_moves: u64,
 }
 
 impl Metrics {

@@ -1,6 +1,7 @@
 //! Spawning, joining, cancellation, and cooperative yielding.
 
 mod identity;
+pub(crate) use identity::current;
 pub use identity::{Id, id, try_id};
 pub mod join_set;
 pub use join_set::JoinSet;
@@ -610,7 +611,7 @@ where
         let old = self.state.fetch_or(NOTIFIED | flags, AcqRel);
         if old & (DONE | NOTIFIED | RUNNING) == 0 {
             let owner = self.owner.load(Relaxed);
-            self.home.enqueue(owner, self.clone());
+            self.home.enqueue(owner, self.clone(), flags == 0);
         }
     }
 
