@@ -1,0 +1,97 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -273,6 +273,15 @@
+             .is_some_and(|t| now.saturating_duration_since(t) < cooldown)
+     }
+
++    // A producer sending bursts can stay in a single poll for a long time.
++    // Its last transfer is also evidence that other workers have work.
++    // Shorten only the sender's lease for confirmed stalls, and only after
++    // one stall interval without another transfer.
++    fn holds_sender(&self, now: Instant, config: &Config, stalled: bool) -> bool {
++        self.leased(now, config.cooldown)
++            && (!stalled || self.received || self.leased(now, config.stall))
++    }
++
+     fn pressure(&self, config: &Config) -> Option<Reason> {
+         if self.depth() >= config.overload {
+             Some(Reason::Overload)
+@@ -1014,7 +1023,9 @@
+ struct Balancer {
+     observed: Vec<Observation>,
+     idle: Vec<usize>,
+-    reserves: Vec<(usize, u64)>,
++    // Rescue-only destinations. A turn denotes a spare on a stalled
++    // lane. None denotes a former receiver that has already drained.
++    fallback: Vec<(usize, Option<u64>)>,
+     requests: Vec<Request>,
+ }
+
+@@ -1029,7 +1040,7 @@
+                 owners
+             ],
+             idle: Vec::with_capacity(owners),
+-            reserves: Vec::with_capacity(owners),
++            fallback: Vec::with_capacity(owners),
+             requests: Vec::with_capacity(owners),
+         }
+     }
+@@ -1037,7 +1048,7 @@
+     fn check(&mut self, core: &Core, now: Instant) {
+         self.requests.clear();
+         self.idle.clear();
+-        self.reserves.clear();
++        self.fallback.clear();
+         let mut progressing = None;
+         let config = &core.config;
+         for lane in &core.lanes {
+@@ -1049,7 +1060,16 @@
+             }
+             let stalled = self.observed[lane.id].stalled(&q, now, config.stall);
+             q.sample(now, config.delay);
+-            if q.closed || q.leased(now, config.cooldown) {
++            if q.closed {
++                continue;
++            }
++            // A split can precede proof that the producing poll is stuck.
++            // Let a stalled donor send the remainder during cooldown, but
++            // never reverse the direction of either end of a live lease.
++            if q.holds_sender(now, config, stalled && q.depth() != 0) {
++                if q.received && !q.active {
++                    self.fallback.push((lane.id, None));
++                }
+                 continue;
+             }
+             if !q.active {
+@@ -1061,7 +1081,7 @@
+                     if q.depth() == 0 {
+                         // Uneven pools may have the only available reserve on
+                         // a different stalled lane. Leave it parked until needed.
+-                        self.reserves.push((lane.id, q.stats.polls));
++                        self.fallback.push((lane.id, Some(q.stats.polls)));
+                         continue;
+                     }
+                     // One O(1) change leases the entire lane to a parked
+@@ -1109,9 +1129,8 @@
+                     if !stall {
+                         return None;
+                     }
+-                    self.reserves
++                    self.fallback
+                         .pop()
+-                        .map(|(id, turn)| (id, Some(turn)))
+                         .or_else(|| progressing.take().map(|(_, id)| (id, None)))
+                 });
+                 let Some((destination, reserve_turn)) = destination else {
+@@ -1148,8 +1167,9 @@
+         if src.closed
+             || dst.closed
+             || src.depth() == 0
+-            || src.leased(now, config.cooldown)
+-            || dst.leased(now, config.cooldown)
++            || src.holds_sender(now, config, request.reason == Reason::Stall)
++            || (dst.leased(now, config.cooldown)
++                && (request.reason != Reason::Stall || !dst.received || dst.active))
+         {
+             return;
+         }

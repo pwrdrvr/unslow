@@ -130,6 +130,19 @@ waiting for slow owners. It rechecks the move conditions under both locks.
 A one millisecond lease normally prevents reversing recent transfers. A
 sustained producer may send additional batches in the same direction to
 idle peers. A parked former sender may accept a new group of siblings.
+
+A pressure split can happen before the coordinator has evidence that
+the producer is stuck. Once a stall is confirmed, the sender can export
+the remaining work after the shorter of the configured cooldown and stall
+threshold, measured from the last transfer. Repeated fresh transfers
+restart this interval. During the original cooldown, a receiver can
+accept another rescue if it has drained, has an unused reserve behind a
+stalled empty queue, or has made dequeue progress since the previous
+sample. It cannot send that batch back. A reserve taking over the
+same lane changes only the driver and preserves any inter-owner lease.
+[Progress tests and timing controls](../experiments/rescue/README.md)
+cover both sides of the lease.
+
 Stalled owners take priority during a scan. The old driver finishes its
 current poll, publishes any wake to the current driver, and then parks.
 There is no migration of an executing stack.

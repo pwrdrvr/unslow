@@ -238,6 +238,12 @@ The calibration compares 200,000 OS yields, 200,000 async yields on one task,
 and 500 ms of idle time for each pool at budget eight. Kernel entries,
 context switches and system CPU measure different things.
 
+The [transfer cooldown study](experiments/rescue/README.md) covers seven
+schedules where a recent transfer delayed a second rescue. With four
+owners and 128 queued children, median p99 time to first poll fell from
+1.56 ms to 0.94 ms on U1. Tokio reached 0.08 ms on that workload. A
+single blocked parent with one child gives different results.
+
 ## Tokio and Rayon regression lab
 
 The [separate regression workspace](regression/README.md) exercises async,

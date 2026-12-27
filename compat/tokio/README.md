@@ -19,6 +19,12 @@ The [reply-order study](REPLIES.md) repeats these checks at `28f3003`,
 with identical results by name. It measures unchanged senders separately
 from senders that yield before doing a long calculation.
 
+The [stall rescue change](../../experiments/rescue/README.md) at
+`af56442` also passed all seven identity checks. All 1,557 named outcomes
+in the [replay](../../experiments/rescue/final-tests.jsonl.gz) matched the
+earlier Unslow runs. Run `python3 -B experiments/rescue/verify.py` to
+check these records alongside the progress measurements.
+
 The [fixed input inventory](sources.sha256) covers 401 files from
 `perf/mt-regression-suite` at `50f229db936b630c423c5fb2b7facf7d5772fe31`.
 It includes the full set of top-level scheduler clients and integration

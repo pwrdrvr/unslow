@@ -1,5 +1,10 @@
 # What locality buys
 
+The [cooldown experiment](../experiments/rescue/README.md) measures delay
+to the first child poll behind a blocked parent, including the cases in
+which a recent transfer postpones rescue. The [processor comparison](../experiments/platform/README.md)
+reports Intel, AMD and Arm results separately.
+
 See the [newer runtime measurements](compatibility/README.md) and
 [Tokio compatibility report](../compat/tokio/README.md) for the expanded
 API and caller-driven reactor. The three-host data below remain tied to
