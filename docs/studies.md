@@ -17,6 +17,8 @@ checks the runtime in the upstream callback of a reverse proxy. These
 studies separate server and client CPU and report tail regressions.
 The [32-vCPU Intel repeat](../experiments/http/wide/results/intel/README.md)
 uses fresh random orders and a separate longer run.
+The [connection audit](../experiments/http/KEEPALIVE.md) checks
+accepted sockets and distinguishes the two legs of the proxy.
 
 The [Tokio compatibility check](../compat/tokio/README.md) runs unchanged
 application and test sources with a dependency alias. On Linux, the

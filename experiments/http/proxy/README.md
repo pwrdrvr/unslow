@@ -39,8 +39,23 @@ process of each kind ran in each trial. The Hyper client opened 20
 persistent HTTP/1.1 connections to the proxy and warmed each eight
 times before the barrier. It then checked 20,000 responses of 256
 bytes each, including sequence and body. The upstream process had
-to receive all 20,160 requests. The measurements cover no TLS or
-connection churn. Each trial ends with a clean proxy SIGTERM exit.
+to receive all 20,160 requests. The proxy could reuse connections to
+the origin independently of its 20 client connections. Origin accepts
+ranged from 14 to 178 per trial. Some settings incurred additional
+connection setup. The original measurements include that cost and
+cannot separate opens during warmup from those in the timed window.
+There is no TLS. Each trial ends with a clean proxy SIGTERM exit.
+
+| Configured workers | Tokio pool | Unslow pool | Tokio current threads | Unslow current threads |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 20 | 14–20 | 20 | 20 |
+| 4 | 20 | 18–89 | 63–178 | 46–99 |
+
+These are **upstream** accepted socket counts across both original
+seeds. Across 128 launches the origin accepted 5,387 connections for
+2,580,480 requests including warmup. The client side opens exactly one
+HTTP/1.1 connection per lane. A later [connection audit](../KEEPALIVE.md)
+separates the two legs and measures warm and timed opens separately.
 
 The table compares pooled Unslow with the stock pool. Values are
 median changes across eight paired blocks in each run. Total CPU

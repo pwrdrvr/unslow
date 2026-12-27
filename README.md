@@ -187,6 +187,7 @@ latency. The repeat had 38 settings with a confirmed regression.
 | [HTTP with oha](experiments/http/README.md) | In two four-worker runs a basket service with child tasks used 11% less combined CPU and handled 15–16% more requests/s. Its p99 rose 28–31%. Rebuilding the load generator on Unslow usually hurt latency. |
 | [32-vCPU HTTP](experiments/http/wide/results/intel/README.md) | Across 16 longer Intel echo pairs with oha, Unslow increased throughput, used less combined CPU and lowered p99 in every pair. At a fixed 25k requests/s, combined CPU rose 19–20%. |
 | [Pingora reverse proxy](experiments/http/proxy/README.md) | Four-worker Unslow used 18–24% less proxy CPU per reply in two randomized runs. Throughput fell 8–10% and p99 rose about 30%. |
+| [HTTP/1.1 keep-alive](experiments/http/KEEPALIVE.md) | All 3,792 original direct runs matched the planned socket count. A separate Pingora trial kept both legs at 20 connections. Combined CPU fell in 16/16 pairs and throughput improved in 9/16. |
 | [Local joins](experiments/one-owner/README.md) | Avoiding redundant wakeups reduced CPU per job by 23–25% on the native current-thread path. Stock Tokio's current-thread runtime still used less CPU for this workload. |
 
 The [1, 4 and 8 CPU results](experiments/one-owner/POOLS.md) show the

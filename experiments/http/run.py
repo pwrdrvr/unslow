@@ -115,8 +115,25 @@ def bound(mask, command):
 
 
 class Endpoint:
-    def __init__(self, stack, program, mask, engine, role, route, size=0, port=0, lanes=0, jobs=0):
-        cmd = bound(mask, [program, engine, len(mask), role, route, size, port, lanes, jobs])
+    def __init__(
+        self,
+        stack,
+        program,
+        mask,
+        engine,
+        role,
+        route,
+        size=0,
+        port=0,
+        lanes=0,
+        jobs=0,
+        *,
+        workers=None,
+    ):
+        if workers is None:
+            workers = len(mask)
+        require(1 <= workers <= len(mask), "worker count outside CPU allowance")
+        cmd = bound(mask, [program, engine, workers, role, route, size, port, lanes, jobs])
         self.process = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None, bufsize=0
         )
@@ -243,7 +260,7 @@ def oha_call(oha, body, spec, port, mask):
     )
 
 
-def launch(program, oha, root, spec, *, masks=None):
+def launch(program, oha, root, spec, *, masks=None, server_workers=None):
     if masks is None:
         masks = cpus(spec)
     external = spec["client"] == "oha"
@@ -263,6 +280,7 @@ def launch(program, oha, root, spec, *, masks=None):
             spec["route"],
             spec["size"],
             price_port,
+            workers=server_workers,
         )
         port = server.read()["port"]
         if not external:
@@ -307,6 +325,31 @@ def launch(program, oha, root, spec, *, masks=None):
         )
 
 
+def socket_counts(endpoint):
+    # The initial data recorded totals only. Later executables also reduce
+    # the completed connection tasks after the measured window closes.
+    fields = {"min_calls", "max_calls", "at_most_one_call"}
+    if not fields.intersection(endpoint):
+        return
+    require(fields <= endpoint.keys(), "incomplete connection counters")
+    low, high, one = (endpoint[k] for k in ("min_calls", "max_calls", "at_most_one_call"))
+    calls, n = endpoint["calls"], endpoint["connections"]
+    require(
+        all(type(x) is int for x in (low, high, one, calls, n)) and n > 0,
+        "invalid connection counts",
+    )
+    require(0 <= low <= high <= calls and 0 <= one <= n, "invalid connection counters")
+    require((low <= 1) == (one > 0) and (high <= 1) == (one == n), "inconsistent connection reuse")
+    require(low * (n - 1) + high <= calls <= high * (n - 1) + low, "invalid requests per socket")
+    if 0 < one < n:
+        # One member of each group attains its reported extreme. All
+        # other connections in the second group must serve at least two.
+        require(
+            low * one + high + 2 * (n - one - 1) <= calls <= low + one - 1 + high * (n - one),
+            "socket counts",
+        )
+
+
 def validate(row, spec, *, masks=None):
     require(
         row["spec"] == spec and row["masks"] == (cpus(spec) if masks is None else masks),
@@ -328,11 +371,20 @@ def validate(row, spec, *, masks=None):
             "id or request bytes",
         )
     require(web["calls"] == jobs + warm and web["connections"] > 0, "server requests")
-    require(external or web["connections"] == spec["lanes"], "server connections")
+    require(web["connections"] == spec["lanes"], "expected one accepted socket per client lane")
+    socket_counts(web)
+    if not external and "min_calls" in web:
+        require(
+            web["min_calls"] == web["max_calls"] == jobs // spec["lanes"] + 8,
+            "per-lane HTTP requests",
+        )
     require((db is not None) == (spec["route"] in ("quote", "fork")), "catalog")
     if db:
+        socket_counts(db)
         for name in ("connections", "calls"):
             require(db[name] == web[name], "price accounting")
+        for name in ("min_calls", "max_calls", "at_most_one_call"):
+            require(db.get(name) == web.get(name), "per-connection price accounting")
     times = [client["p50_ns"], client["p99_ns"]]
     if not external or "variant" in spec or spec["panel"] == "sustained" or "p999_ns" in client:
         times.append(client["p999_ns"])

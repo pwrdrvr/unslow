@@ -121,6 +121,13 @@ Client timing includes the release and end barriers. Each request timer
 starts before building the HTTP request and ends after validating the last
 response byte. Percentiles use the nearest rank within a process.
 
+[Keep-alive checks](KEEPALIVE.md) use the server's actual accept
+counter. For direct HTTP every timed run must have as many accepted
+sockets as configured lanes. The same check applies to the TCP price
+service. Later collectors also record minimum and maximum completed
+calls per connection and the number serving at most one request.
+The proxy has a separate pool of upstream connections.
+
 The released [oha 1.5.0](https://github.com/hatoo/oha/releases/tag/v1.5.0)
 program runs with `--no-tui -j -c LANES -n JOBS`, a POST body from `-D`
 when needed, and otherwise a GET. Its process lifetime includes connection

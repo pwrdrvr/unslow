@@ -94,6 +94,15 @@ class Accounting(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run.validate(row, row["spec"])
 
+    def test_external_reconnects_and_incomplete_concurrency(self):
+        for delta in (-1, 1):
+            row = copy.deepcopy(self.oha[0])
+            row["web"]["connections"] += delta
+            if row["catalog"]:
+                row["catalog"]["connections"] += delta
+            with self.assertRaisesRegex(ValueError, "accepted socket"):
+                run.validate(row, row["spec"])
+
     def test_trailing_run_missing(self):
         with tempfile.TemporaryDirectory() as d:
             with (

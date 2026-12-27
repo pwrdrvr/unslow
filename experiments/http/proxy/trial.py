@@ -25,11 +25,13 @@ def receive(p, word=None):
 
 
 @contextlib.contextmanager
-def relay(binary, mask, pool, upstream):
+def relay(binary, mask, pool, upstream, policy=None):
     with socket.socket() as tmp:
         tmp.bind(("127.0.0.1", 0))
         port = tmp.getsockname()[1]
     cmd = run.bound(mask, [binary, len(mask), str(pool).lower(), port, upstream])
+    if policy:
+        cmd.append(policy)
     with tempfile.TemporaryDirectory() as temp:
         with subprocess.Popen(
             cmd, cwd=temp, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0
@@ -54,13 +56,13 @@ def relay(binary, mask, pool, upstream):
                     p.kill()
 
 
-def trial(engine, pool, mask, client, origin, jobs, lanes=20):
+def trial(engine, pool, mask, client, origin, jobs, lanes=20, *, policy=None):
     size = 256
     binary = OUT / ("proxy-" + engine)
     with contextlib.ExitStack() as stack:
         up = run.Endpoint(stack, run.BIN, origin, "tokio", "serve", "download", size)
         upstream = up.read()["port"]
-        with relay(binary, mask, pool, upstream) as (p, port):
+        with relay(binary, mask, pool, upstream, policy) as (p, port):
             c = run.Endpoint(
                 stack, run.BIN, client, "tokio", "call", "download", size, port, lanes, jobs
             )
@@ -79,15 +81,19 @@ def trial(engine, pool, mask, client, origin, jobs, lanes=20):
             load = dict(c.read("start"), warm=warm)
             t1, s1 = run.ticks()
             usage = receive(p, "stop")
-            run.require(usage[0] == "usage" and len(usage) == 5, usage)
+            run.require(usage[0] == "usage" and len(usage) in ((7,) if policy else (5, 7)), usage)
             stats = dict(
                 zip(
                     ("user_us", "sys_us", "voluntary", "involuntary"),
-                    map(int, usage[1:]),
+                    map(int, usage[1:5]),
                     strict=True,
                 )
             )
             stats["switches"] = stats["voluntary"] + stats["involuntary"]
+            if len(usage) == 7:
+                stats.update(
+                    warm_opens=int(usage[5]), timed_opens=int(usage[6]), policy=policy or "shared"
+                )
             catalog = up.read("stop")
             load.update(c.finish())
         catalog.update(up.finish())
@@ -123,6 +129,17 @@ def validate(r):
     run.require(
         r["catalog"]["calls"] == jobs + load["warm"] and r["catalog"]["connections"] > 0, "origin"
     )
+    run.socket_counts(r["catalog"])
+    web = r["web"]
+    if "policy" in web:
+        run.require(web["policy"] in ("shared", "per-client"), "pool policy")
+        run.require(
+            0 < web["warm_opens"] <= load["warm"] and 0 <= web["timed_opens"] <= jobs, "open counts"
+        )
+        run.require(
+            web["warm_opens"] + web["timed_opens"] == r["catalog"]["connections"],
+            "origin and proxy socket counts",
+        )
     times = [load[k + "_ns"] for k in ("p50", "p99", "p999", "max")]
     run.require(0 < min(times) and times == sorted(times) and load["elapsed_ns"] > 0, "latencies")
     run.require(0 <= r["steal"] <= r["ticks"], "ticks")

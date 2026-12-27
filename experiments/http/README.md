@@ -30,6 +30,8 @@ Each row compares new processes doing the same amount of useful work.
 Lower CPU and response times are better. Total CPU includes the server,
 client and, where applicable, price process. See [methods and replay](METHODS.md)
 for the version pins, CPU masks, barriers, latency definitions and limitations.
+The [connection audit](KEEPALIVE.md) checks keep-alive against accepted
+socket counts for each peer, including the independent upstream proxy pool.
 
 ## Four web workers, change only the server runtime
 

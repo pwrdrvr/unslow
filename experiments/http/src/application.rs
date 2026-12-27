@@ -213,6 +213,7 @@ async fn serve(s: TcpStream, cfg: Config, data: Bytes) -> u64 {
     });
     let handler = state.clone();
     hyper::server::conn::http1::Builder::new()
+        .keep_alive(true)
         .serve_connection(
             TokioIo::new(s),
             service_fn(move |request| handler.clone().handle(request)),
@@ -265,12 +266,22 @@ async fn listen(cfg: Config, shards: &Shards) {
             }
         }
     }
-    let mut calls = 0;
+    // All tasks have been admitted and the controller has ended the timed
+    // window. Summarize the existing per-socket counters without any new
+    // synchronization on the request path.
+    let (mut calls, mut min, mut max, mut singletons) = (0, u64::MAX, 0, 0_u64);
     while let Some(done) = tasks.join_next().await {
-        calls += done.unwrap();
+        let n = done.unwrap();
+        calls += n;
+        min = min.min(n);
+        max = max.max(n);
+        singletons += u64::from(n <= 1);
     }
     control.join().unwrap();
-    emit(json!({"connections":connections,"calls":calls}));
+    emit(
+        json!({"connections":connections,"calls":calls,"min_calls":min.min(calls),
+        "max_calls":max, "at_most_one_call":singletons}),
+    );
 }
 
 struct Phase {
