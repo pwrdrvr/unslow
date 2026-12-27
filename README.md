@@ -67,6 +67,12 @@ checks when it makes sense to share a group with idle workers. The
 activating many helpers for one extra item. A [300-triple test](experiments/bursts/FRESH.md)
 checks how often a new request hits a long wait.
 
+When independent calculations are already available together, the
+[task size study](experiments/grain/README.md) shows a small application
+change that helped both runtimes. Grouping eight tiny items per task saved
+68% CPU on Unslow at eight CPUs. With only 128 expensive items per wave
+it left too little parallel work and increased elapsed time by 357%.
+
 The [comparison at `5ac68ac`](experiments/bursts/RELEASE.md) includes the
 driver bridge and separate CPU affinity controls. With four or eight CPUs
 Unslow improved chain CPU and throughput. At one CPU the chain win
