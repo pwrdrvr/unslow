@@ -273,6 +273,22 @@ impl Queue {
             .is_some_and(|t| now.saturating_duration_since(t) < cooldown)
     }
 
+    // Allow a follow-up only for a confirmed stall, after the last
+    // transfer has had time to drain. A producer still sending fresh
+    // batches can spend a long time inside a single poll.
+    fn cooling(&self, now: Instant, config: &Config, rescue: bool) -> bool {
+        let interval = if rescue {
+            config.cooldown.min(config.stall)
+        } else {
+            config.cooldown
+        };
+        self.leased(now, interval)
+    }
+
+    fn receiving(&self, now: Instant, config: &Config) -> bool {
+        self.received && self.leased(now, config.cooldown)
+    }
+
     fn pressure(&self, config: &Config) -> Option<Reason> {
         if self.depth() >= config.overload {
             Some(Reason::Overload)
@@ -1014,7 +1030,9 @@ struct Request {
 struct Balancer {
     observed: Vec<Observation>,
     idle: Vec<usize>,
-    reserves: Vec<(usize, u64)>,
+    // Rescue-only destinations. A turn denotes a spare on a stalled
+    // lane. None denotes a former receiver that has already drained.
+    fallback: Vec<(usize, Option<u64>)>,
     requests: Vec<Request>,
 }
 
@@ -1029,7 +1047,7 @@ impl Balancer {
                 owners
             ],
             idle: Vec::with_capacity(owners),
-            reserves: Vec::with_capacity(owners),
+            fallback: Vec::with_capacity(owners),
             requests: Vec::with_capacity(owners),
         }
     }
@@ -1037,7 +1055,7 @@ impl Balancer {
     fn check(&mut self, core: &Core, now: Instant) {
         self.requests.clear();
         self.idle.clear();
-        self.reserves.clear();
+        self.fallback.clear();
         let mut progressing = None;
         let config = &core.config;
         for lane in &core.lanes {
@@ -1047,30 +1065,41 @@ impl Balancer {
             if q.active && lane.pending.load(Acquire) {
                 lane.receive(&mut q, false);
             }
+            let advanced = self.observed[lane.id].turn != q.stats.polls;
             let stalled = self.observed[lane.id].stalled(&q, now, config.stall);
             q.sample(now, config.delay);
-            if q.closed || q.leased(now, config.cooldown) {
+            if q.closed {
                 continue;
             }
             if !q.active {
-                self.idle.push(lane.id);
+                if !q.leased(now, config.cooldown) {
+                    self.idle.push(lane.id);
+                } else if q.received {
+                    // A drained receiver can take another rescue. Never
+                    // send the batch back to a recently idle donor.
+                    self.fallback.push((lane.id, None));
+                }
                 continue;
             }
+            let leased = q.leased(now, config.cooldown);
             if stalled {
-                if let Some(slot) = q.reserve() {
-                    if q.depth() == 0 {
-                        // Uneven pools may have the only available reserve on
-                        // a different stalled lane. Leave it parked until needed.
-                        self.reserves.push((lane.id, q.stats.polls));
-                        continue;
+                if q.depth() == 0 {
+                    // An uneven pool may have its only reserve here.
+                    // Keep it parked until another stalled lane needs it.
+                    if (!leased || q.received) && q.reserve().is_some() {
+                        self.fallback.push((lane.id, Some(q.stats.polls)));
                     }
-                    // One O(1) change leases the entire lane to a parked
-                    // reserve. The old poll cannot be interrupted or migrated.
+                    continue;
+                }
+                if q.cooling(now, config, true) {
+                    continue;
+                }
+                if let Some(slot) = q.reserve() {
+                    // The queue stays on the same lane. Preserve its
+                    // actual transfer history, just as in block_in_place.
                     q.handoff(slot);
-                    q.last_move = Some(now);
-                    q.received = true;
                     lane.signals[slot].notify_one();
-                } else if q.depth() > 0 {
+                } else if !q.receiving(now, config) {
                     self.requests.push(Request {
                         source: lane.id,
                         turn: q.stats.polls,
@@ -1078,10 +1107,15 @@ impl Balancer {
                     });
                 }
             } else {
-                // Even a heavily loaded but progressing owner can be the
-                // only place left to run a child behind a blocked poll.
-                if progressing.is_none_or(|(n, _)| q.depth() < n) {
+                // A busy receiver may be the only way out. During its
+                // lease consider it only after observing a new turn.
+                if (!leased || (q.received && advanced))
+                    && progressing.is_none_or(|(n, _)| q.depth() < n)
+                {
                     progressing = Some((q.depth(), lane.id));
+                }
+                if leased {
+                    continue;
                 }
                 let pressure = if q.burst.slow(now) {
                     Some(Reason::Overload)
@@ -1109,9 +1143,8 @@ impl Balancer {
                     if !stall {
                         return None;
                     }
-                    self.reserves
+                    self.fallback
                         .pop()
-                        .map(|(id, turn)| (id, Some(turn)))
                         .or_else(|| progressing.take().map(|(_, id)| (id, None)))
                 });
                 let Some((destination, reserve_turn)) = destination else {
@@ -1148,8 +1181,10 @@ impl Balancer {
         if src.closed
             || dst.closed
             || src.depth() == 0
-            || src.leased(now, config.cooldown)
-            || dst.leased(now, config.cooldown)
+            || src.cooling(now, config, request.reason == Reason::Stall)
+            || src.receiving(now, config)
+            || (dst.leased(now, config.cooldown)
+                && (request.reason != Reason::Stall || !dst.received))
         {
             return;
         }
@@ -1245,5 +1280,41 @@ impl Core {
                 idle = lock(&self.watch.idle);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod cooldown_tests {
+    use super::*;
+
+    #[test]
+    fn a_stall_can_shorten_a_lease_without_reversing_it() {
+        let rt = crate::Builder::new_multi_thread()
+            .worker_threads(1)
+            .stall_threshold(Duration::from_millis(10))
+            .cooldown(Duration::from_millis(30))
+            .build()
+            .unwrap();
+        let config = &rt.handle().core.config;
+        let start = Instant::now();
+        let mut q = Queue {
+            last_move: Some(start),
+            ..Queue::default()
+        };
+        let mut now = start + config.stall;
+        assert!(q.cooling(now - Duration::from_nanos(1), config, true));
+        assert!(!q.cooling(now, config, true));
+        assert!(q.cooling(now, config, false));
+        assert!(!q.receiving(now, config));
+        // A newer transfer resets the short interval, even if the scan
+        // started before the transfer.
+        q.last_move = Some(now);
+        assert!(q.cooling(start, config, true));
+        assert!(q.cooling(now, config, true));
+        q.received = true;
+        now += config.stall;
+        assert!(!q.cooling(now, config, true));
+        assert!(q.receiving(now, config));
+        assert!(!q.receiving(start + config.stall + config.cooldown, config));
     }
 }

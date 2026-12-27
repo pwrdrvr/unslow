@@ -297,6 +297,10 @@ impl Builder {
     /// Cooldown for rebalancing previously moved work. A wide producer may
     /// send several batches during a lease. A parked sender may receive a
     /// fresh group of siblings during its cooldown.
+    ///
+    /// A confirmed stall can trigger a further transfer in the same
+    /// direction after the shorter of this duration and [`Self::stall_threshold`].
+    /// A reserve taking over its own queue preserves the existing cooldown.
     pub fn cooldown(&mut self, duration: Duration) -> &mut Self {
         self.cooldown = duration;
         self
