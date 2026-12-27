@@ -25,11 +25,13 @@ def receive(p, word=None):
 
 
 @contextlib.contextmanager
-def relay(binary, mask, pool, upstream, policy=None):
+def relay(binary, mask, pool, upstream, policy=None, *, workers=None):
     with socket.socket() as tmp:
         tmp.bind(("127.0.0.1", 0))
         port = tmp.getsockname()[1]
-    cmd = run.bound(mask, [binary, len(mask), str(pool).lower(), port, upstream])
+    workers = len(mask) if workers is None else workers
+    run.require(1 <= workers <= len(mask), "proxy worker count")
+    cmd = run.bound(mask, [binary, workers, str(pool).lower(), port, upstream])
     if policy:
         cmd.append(policy)
     with tempfile.TemporaryDirectory() as temp:
@@ -56,13 +58,14 @@ def relay(binary, mask, pool, upstream, policy=None):
                     p.kill()
 
 
-def trial(engine, pool, mask, client, origin, jobs, lanes=20, *, policy=None):
+def trial(engine, pool, mask, client, origin, jobs, lanes=20, *, policy=None, workers=None):
     size = 256
     binary = OUT / ("proxy-" + engine)
+    workers = len(mask) if workers is None else workers
     with contextlib.ExitStack() as stack:
         up = run.Endpoint(stack, run.BIN, origin, "tokio", "serve", "download", size)
         upstream = up.read()["port"]
-        with relay(binary, mask, pool, upstream, policy) as (p, port):
+        with relay(binary, mask, pool, upstream, policy, workers=workers) as (p, port):
             c = run.Endpoint(
                 stack, run.BIN, client, "tokio", "call", "download", size, port, lanes, jobs
             )
@@ -72,7 +75,7 @@ def trial(engine, pool, mask, client, origin, jobs, lanes=20, *, policy=None):
             expected = "tokio" if engine == "T" else "unslow"
             run.require(info[1].split("::")[0] == expected, info)
             run.require(
-                info[2:] == (["MultiThread", str(len(mask))] if pool else ["CurrentThread", "1"]),
+                info[2:] == (["MultiThread", str(workers)] if pool else ["CurrentThread", "1"]),
                 info,
             )
             up.begin()

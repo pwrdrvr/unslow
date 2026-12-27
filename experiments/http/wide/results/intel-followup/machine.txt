@@ -1,0 +1,55 @@
+9d0eb763ea58a758ff4e1f5682ee09c1b5129f11
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+Python 3.12.3
+Linux 7.0.0-1021-aws x86_64
+Ubuntu 24.04.5 LTS
+Architecture:                            x86_64
+CPU(s):                                  32
+Model name:                              Intel(R) Xeon(R) Platinum 8488C
+Thread(s) per core:                      2
+Core(s) per socket:                      16
+Socket(s):                               1
+NUMA node(s):                            1
+# The following is the parsable format, which can be fed to other
+# programs. Each different item in every column has an unique ID
+# starting usually from zero.
+# CPU,Core,Socket
+0,0,0
+1,1,0
+2,2,0
+3,3,0
+4,4,0
+5,5,0
+6,6,0
+7,7,0
+8,8,0
+9,9,0
+10,10,0
+11,11,0
+12,12,0
+13,13,0
+14,14,0
+15,15,0
+16,0,0
+17,1,0
+18,2,0
+19,3,0
+20,4,0
+21,5,0
+22,6,0
+23,7,0
+24,8,0
+25,9,0
+26,10,0
+27,11,0
+28,12,0
+29,13,0
+30,14,0
+31,15,0

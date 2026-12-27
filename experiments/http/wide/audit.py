@@ -9,9 +9,9 @@ from pathlib import Path
 import report
 import run
 import screen
-from wide import client, confirm, placement, plan, replay, runner, upstream, width
+from wide import client, confirm, placement, plan, proxy_width, replay, runner, upstream, width
 
-FOLLOWUP = ("placement", "width", "proxy", "upstream", "actual")
+FOLLOWUP = ("placement", "width", "proxy", "upstream", "actual", "proxy-width")
 
 
 def followup(root, stages):
@@ -34,12 +34,9 @@ def followup(root, stages):
                         client.validate(row, spec, programs)
                         yield row
         else:
-            run.require(stage == "upstream", "unknown stage")
-            with gzip.open(root / "upstream.jsonl.gz", "rt") as stream:
-                for line, spec in zip(stream, upstream.cases(), strict=True):
-                    row = json.loads(line)
-                    upstream.validate(row, spec)
-                    yield row
+            run.require(stage in ("upstream", "proxy-width"), "unknown stage")
+            schedule = upstream.cases if stage == "upstream" else proxy_width.cases
+            yield from upstream.read(root / (stage + ".jsonl.gz"), schedule())
 
 
 def primary(root, proxy):
@@ -60,6 +57,8 @@ def sockets(rows):
         panel = s["panel"]
         if proxy:
             policy = row["web"].get("policy", "shared")
+            if s["seed"] in proxy_width.SEEDS:
+                arm += str(s["width"])
             target = row["catalog"]
             run.require(row["lanes"] == s["lanes"], "client lane count")
         else:

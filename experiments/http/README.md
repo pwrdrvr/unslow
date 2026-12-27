@@ -1,5 +1,12 @@
 # HTTP through an application, a load generator and a reverse proxy
 
+**[Check worker count first](wide/results/intel-followup/README.md).**
+Eight stock Tokio workers used less combined CPU than 32 Unslow workers
+on the same 32 Intel vCPUs in all 16 echo pairs. The proxy and basket
+experiments give different results. At 128 clients, the pooled Unslow
+Pingora proxy improved throughput, combined CPU and p99 with either
+upstream policy at 32 workers. At 20 clients it increased p99.
+
 **[32-vCPU Intel follow-up](wide/results/intel/README.md)** · In the
 longer randomized echo test, a 32-worker Unslow server handled 43–45%
 more requests/s with 6.5–7.4% less combined CPU and 46–48% lower p99.

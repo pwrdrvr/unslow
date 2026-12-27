@@ -5,6 +5,11 @@ proxy forwarded 2,560,000 checked responses across 128 trials. At four
 workers the pooled Unslow build spent less CPU per response. It also
 delivered fewer responses per second and had higher p99 in both runs.
 
+The [32-worker Intel follow-up](../wide/results/intel-followup/README.md#pingora-with-32-workers)
+found all three measures improved at 128 clients. With 20 clients p99
+still went up. Both the upstream pool and the current runtime in the
+callback are verified separately.
+
 ## How much code changed?
 
 [build.py](build.py) checks the digest of the published `pingora-runtime`

@@ -1,5 +1,11 @@
 # HTTP/1.1 connection audit
 
+The [subsequent Intel run](wide/results/intel-followup/README.md)
+recorded per-connection counts in both direct and proxied traffic.
+The direct server confirmed reuse on all 40,960 sockets across
+320 launches. The proxy comparison keeps trials with additional
+upstream opens and reports the exact-reuse subset separately.
+
 **The direct server accepted one socket per configured client lane
 in all 3,792 original trials.** This includes both the published oha
 executable and the six local builds of oha. Across those trials we

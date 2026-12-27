@@ -54,12 +54,12 @@ def validate(r, spec):
             )
 
 
-def collect(path, smoke):
+def collect(path, smoke, schedule=cases):
     machine = plan.machine()
     masks = plan.masks(machine["cores"], "proxy32")
     hashes = runner.identities("proxy", machine["arch"])
     with path.open("x") as f:
-        for spec in cases(smoke):
+        for spec in schedule(smoke):
             data = trial.trial(
                 spec["arm"],
                 True,
@@ -69,6 +69,7 @@ def collect(path, smoke):
                 spec["jobs"],
                 spec["lanes"],
                 policy=spec["policy"],
+                workers=spec["width"],
             )
             row = dict(data, spec=spec, binaries=hashes, machine=machine)
             validate(row, spec)
@@ -106,6 +107,7 @@ def counts(rows):
                 for a in part
                 if a["web"]["policy"] == r["policy"]
                 and a["spec"]["seed"] == r["seed"]
+                and a["spec"]["width"] == r["width"]
                 and a["engine"] == r["arm"]
             ]
             run.require(len(matches) == r["trials"], "group")
@@ -114,10 +116,10 @@ def counts(rows):
             )
 
 
-def replay(root, check):
+def read(path, expected):
     data = []
-    with gzip.open(root / "upstream.jsonl.gz", "rt") as f:
-        for line, spec in zip(f, cases(), strict=True):
+    with gzip.open(path, "rt") as f:
+        for line, spec in zip(f, expected, strict=True):
             row = json.loads(line)
             validate(row, spec)
             if data:
@@ -126,6 +128,11 @@ def replay(root, check):
                     "machine or program differs",
                 )
             data.append(row)
+    return data
+
+
+def replay(root, check):
+    data = read(root / "upstream.jsonl.gz", cases())
     metrics = list(report.paired(data, grouping=grouped))
     for name, rows in (
         ("counts", counts(data)),

@@ -48,6 +48,16 @@ once in eight blocks. Four-configuration plans have each twice. Results
 are compared within a route and seed. Neither scheduler nor a winning
 width was selected by dropping individual launches.
 
+After the [first upstream check](results/intel-followup/README.md)
+we added seeds 261227333 and 261227334. This separate collection keeps
+128 downstream clients and 40,960 responses per process and changes
+only the number of Pingora workers (4, 8, 16, 32) at fixed affinity
+for both upstream keys. Run `bash "$study" proxy-width` after the
+proxy build. Compress `target/wide/proxy-width.jsonl` as below, then
+use `python3 -B -m wide.proxy_width ../../target/wide` from
+`experiments/http`. Pass `--initial` to check the subset with no
+additional opens in the original `upstream.jsonl.gz`.
+
 Use the [main prerequisites and interpretation](README.md). Build on an
 idle Linux guest with 32 vCPUs. The two studies use the same server
 sources. Allow a fresh output directory for each host.
