@@ -34,6 +34,11 @@ network. The links to the raw files and methods go to GitHub.
   Compare machines. The same configuration is available on Intel,
   AMD and Graviton3. The [replication summary](wide/REPLICATION.md)
   compares both orders on all three.
+* **Choice of baseline.** On the opening basket example, expand
+  **Compare with other Tokio setups**. With 16 Unslow workers selected,
+  CPU per reply falls about 22% against 16 Tokio workers but rises 17%
+  against four. Unslow served over twice the requests/s of the four-worker
+  pool. Choose another setup in the list to change the Unslow side.
 
 ## Units and coverage
 
@@ -41,8 +46,11 @@ Each setting has two independent launch orders on the same machine.
 Each order has eight blocks. A block supplies a Tokio and an Unslow
 observation for that setting. Every timed HTTP launch in the 32-vCPU
 archive appears once. The page excludes smoke runs, non-HTTP jobs,
-eight-vCPU runs and extra statistical contrasts made from the same
-observations. The [selection study](wide/FOLLOWUP.md) covers the
+eight-vCPU runs and synthetic timings. Comparisons with other Tokio
+setups reuse the same observations in the same study. They keep the
+worker CPU allowances, connection policy, request body and order seed
+fixed. They cover uncapped tests with multiple configurations on each
+runtime. The [selection study](wide/FOLLOWUP.md) covers the
 separate question of choosing a width on a different order.
 
 CPU includes user and system time from all roles per measured reply.

@@ -132,6 +132,33 @@ class OfflineStudy(unittest.TestCase):
         self.assertEqual(json.loads(payload), self.data)
         self.assertNotIn(b"__RESULTS__", body)
 
+    def test_control_options(self):
+        from wide import alternatives
+
+        rows = {
+            (*tuple(r[k] for k in explore.SAME_WORK), r["candidate"], r["seed"]): r
+            for info, pool in alternatives.groups()
+            for r in alternatives.evaluate(info, pool)
+            if r["runtime"] == "unslow"
+        }
+        for x in self.items:
+            if "options" not in x:
+                continue
+            self.assertFalse(x["demand"])
+            for i, run in enumerate(x["runs"]):
+                ref = rows.pop((*tuple(x[k] for k in explore.SAME_WORK), x["unslow"], run["seed"]))
+                choices = {o["stock"]: o["scores"][i] for o in x["options"]}
+                self.assertCountEqual(choices, ref["alternatives"].split())
+                self.assertEqual(
+                    choices[x["stock"]], dict(result=run["result"], changes=run["changes"])
+                )
+                for idx, k in enumerate(screen.FIELDS):
+                    self.assertEqual(choices[ref[k + "_against"]]["changes"][idx], ref[k + "_pct"])
+                self.assertEqual(
+                    all(o["result"] == "win" for o in choices.values()), ref["result"] == "win"
+                )
+        self.assertFalse(rows)
+
     def test_disjoint_repeats(self):
         from wide import replication
 

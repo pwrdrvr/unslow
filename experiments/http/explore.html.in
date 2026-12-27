@@ -99,6 +99,12 @@ details .pad{padding-top:0}
 details p+p{margin-top:8px}
 .scroll{max-width:100%;overflow-x:auto}
 #breakdown table{min-width:525px}
+#references table{min-width:565px}
+#references p{margin-bottom:9px}
+#references .scroll+p{margin-top:8px}
+#references .chosen{background:var(--mint)}
+#references :is(td,th):first-child{padding-left:6px}
+#references :is(td,th):last-child{padding-right:6px}
 #machines button{color:var(--green);text-decoration:underline;text-underline-offset:3px}
 #machines p{margin-bottom:6px}
 #machines table{min-width:480px}
@@ -158,6 +164,12 @@ h2{font-size:21px}
 .chart .buttons{width:100%}
 .chart .buttons button{font-size:11px;padding:6px 3px}
 th,td{padding:6px 3px}
+.scroll :is(td,th):first-child:not([colspan]){position:sticky;left:0;background:#fff;box-shadow:1px 0 var(--edge);padding-right:9px}
+.scroll .chosen td:first-child{background:var(--mint)}
+.scroll{scrollbar-width:thin}
+@media(max-width:525px){
+.scroll::after{content:"Scroll sideways for more columns  →";display:block;font-size:11px;color:var(--soft);margin-top:5px;position:sticky;left:0}
+}
 .score{font-size:11.5px}
 .under{justify-content:flex-start}
 }
@@ -196,6 +208,7 @@ body{background:#fff;font-size:12px}article{border:0}
     </div>
     <div id="connections" class="footbar"></div>
     <div id="widths"></div>
+    <details id="otherStock"><summary>Compare with other Tokio setups</summary><div id="references" class="pad"></div></details>
     <details id="multihost"><summary>Compare machines</summary><div class="pad" id="machines"></div></details>
     <details><summary>CPU, switches and latency</summary><div class="pad" id="breakdown"></div></details>
     <details><summary>How to read these results</summary><div class="pad" id="method"></div></details>
@@ -571,7 +584,7 @@ function breakdown(x) {
   }</p>
  <p><b>Scoring.</b> The change is Unslow’s median divided by Tokio’s median, minus one. A win requires at least 5% less combined CPU per reply and 5% more throughput, with p99 up at most 5% and p99.9 up at most 10%. A loss means the CPU cost rose more than 5%, throughput fell more than 5%, or a tail exceeded its limit. The rest are marked other. Paced traffic is unscored. Mixed means the two seeds disagree.</p>
  <p>Pair counts apply those limits to individual blocks. The omission check removes each block in turn and scores the remaining seven. This is a sensitivity check. The order repeats do not capture differences between machines of the same model.</p>
- <p><b>Scope.</b> The page covers all measured HTTP launches in the 32-vCPU archive, with each process shown once. For cross-width comparisons, see the <a href="https://github.com/pwrdrvr/unslow/blob/main/experiments/http/wide/FOLLOWUP.md" target="_blank" rel="noopener">pool-selection study</a>. All traffic used local, unencrypted HTTP/1.1 keep-alive.</p>`;
+ <p><b>Scope.</b> Each measured 32-vCPU HTTP process appears in one primary comparison. Other comparisons reuse those launches. The <a href="https://github.com/pwrdrvr/unslow/blob/main/experiments/http/wide/FOLLOWUP.md" target="_blank" rel="noopener">pool-selection study</a> picks widths on one order and tests them on the other. All traffic used local, unencrypted HTTP/1.1 keep-alive.</p>`;
 }
 function widths(x) {
   const view = el("widths");
@@ -639,6 +652,33 @@ function widths(x) {
  <p class="note">The ${
       x.demand ? "lowest CPU cost" : "highest rate"
     } in each column is bold. Choose a worker count to inspect that matched pair. CPU allowances stay fixed.</p>`;
+}
+function otherStock(x) {
+  const view = el("references");
+  el("otherStock").hidden = !x.options;
+  if (!x.options) {
+    view.innerHTML = "";
+    return;
+  }
+  const label = ({ stock, workers }) => x.panel === "actual32"
+    ? (stock === "T" ? "Default" : "Explicit 32")
+    : stock === "S"
+    ? (workers === 1 ? "1 loop" : workers + " loops")
+    : (workers === 1 ? "1 worker" : workers + " workers");
+  const matches = x.options.filter((o) => o.scores.every((s) => s.result === "win")).length;
+  const line = (o) =>
+    o.scores.map((s, i) =>
+      `<tr class="${o.stock === x.stock ? "chosen" : ""}"><td>${label(o)} · ${i ? "B" : "A"}</td>${
+        s.changes.map((v, k) => `<td class="${cls(v,k)}">${sign(v)}</td>`).join("")
+      }<td>${singular[s.result]}</td></tr>`
+    ).join("");
+  view.innerHTML = `<p class="note">Hold Unslow fixed and change the Tokio comparison in each order.
+    The highlighted rows repeat the main comparison. The CPU allowance, request body, connection policy
+    and number of clients stay the same.</p>
+    <div class="scroll"><table><thead><tr><th>Tokio · Order</th><th>CPU / reply</th><th>Rate</th><th>p99</th><th>p99.9</th><th>Outcome</th></tr></thead>
+    <tbody>${x.options.map(line).join("")}</tbody></table></div>
+    <p class="note">The selected Unslow setup passes all four limits in both orders against
+    <b>${matches} of ${x.options.length}</b> Tokio setups. These comparisons reuse existing launches.</p>`;
 }
 function crossHost(x) {
   const same = items.filter((y) =>
@@ -728,6 +768,7 @@ function draw() {
   chart(x);
   connections(x);
   widths(x);
+  otherStock(x);
   crossHost(x);
   breakdown(x);
 }

@@ -31,6 +31,21 @@ WIDE = ROOT / "wide/results"
 FILE = "unslow-http.html"
 ARCHIVE = WIDE / "unslow-http.zip"
 HOSTS = {"intel": "Intel", "amd": "AMD", "arm": "Graviton3"}
+SAME_WORK = (
+    "folder",
+    "study",
+    "panel",
+    "case",
+    "key",
+    "endpoint",
+    "generator",
+    "jobs",
+    "warm",
+    "lanes",
+    "server",
+    "load",
+    "third",
+)
 METRICS = screen.FIELDS + (
     "p50_us",
     "max_us",
@@ -160,7 +175,8 @@ def summarize(pairs):
         directions=sum(c < 1 and rate > 1 and p99 < 1 for c, rate, p99, _ in bands)
         if not capped
         else None,
-        med=[[compact(t.get(k)) for k in METRICS] for t in medians],
+        # Use full precision for cross-configuration comparisons.
+        med=[[t[k] if k in screen.FIELDS else compact(t.get(k)) for k in METRICS] for t in medians],
         changes=[round((r - 1) * 100, 5) for r in screen.compare(sides)],
         blockChanges=[[round((r - 1) * 100, 5) for r in b] for b in bands],
         blocks=[[[compact(t.get(k)) for k in TRACES] for t in part] for part in sides],
@@ -203,6 +219,36 @@ def describe(folder, label, a, b, row):
     )
 
 
+def compare_options(entries):
+    """Show all measured stock configurations facing the selected Unslow setup."""
+    groups = defaultdict(list)
+    for item in entries:
+        if not item["demand"]:
+            groups[tuple(item[k] for k in SAME_WORK)].append(item)
+    for options in groups.values():
+        if len(options) < 2:
+            continue
+        require(len({x["stock"] for x in options}) == len(options), "repeated control")
+        for x in options:
+            x["options"] = []
+            for y in sorted(
+                options, key=lambda q: (q["workers"], q["layout"] == "loops", q["stock"])
+            ):
+                scores = []
+                for base, after in zip(y["runs"], x["runs"], strict=True):
+                    require(base["seed"] == after["seed"], "mismatched order")
+                    ratios = [
+                        after["med"][1][i] / base["med"][0][i] for i in range(len(screen.FIELDS))
+                    ]
+                    scores.append(
+                        dict(
+                            result=screen.verdict(ratios),
+                            changes=[round((r - 1) * 100, 5) for r in ratios],
+                        )
+                    )
+                x["options"].append(dict(stock=y["stock"], workers=y["workers"], scores=scores))
+
+
 def compile_data():
     # Every launch in every 32-vCPU HTTP archive occurs exactly once. Omit
     # cross-layout and cross-width contrasts that would reuse a process.
@@ -240,6 +286,7 @@ def compile_data():
         )
         entries.append(dict(**dict(key), runs=sorted(readings, key=lambda r: r["seed"])))
     require(len(seen) == 32 * len(entries), "two sets of eight pairs per setting")
+    compare_options(entries)
     return dict(fields=list(TRACES), items=entries)
 
 
