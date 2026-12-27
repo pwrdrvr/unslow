@@ -271,7 +271,8 @@ fn install(handle: &Handle, scope: Scope) -> Restore {
             worker: physical.worker(&handle.core),
             physical,
             depth,
-            admission: matches!(scope, Scope::BlockOn).then(Cell::default),
+            admission: (matches!(scope, Scope::BlockOn) && handle.core.config.block_on_batching)
+                .then(Cell::default),
         });
         (previous, depth)
     });

@@ -242,6 +242,7 @@ fn empty_stall() -> (Arc<Core>, Balancer) {
         delay: Duration::from_millis(1),
         cooldown: Duration::from_millis(1),
         overload: 32,
+        block_on_batching: true,
         peer_recovery: true,
         #[cfg(feature = "rt")]
         max_blocking: None,

@@ -84,6 +84,7 @@ pub(crate) struct Config {
     pub delay: Duration,
     pub cooldown: Duration,
     pub overload: usize,
+    pub block_on_batching: bool,
     pub peer_recovery: bool,
     #[cfg(feature = "rt")]
     pub(crate) max_blocking: Option<usize>,
@@ -126,6 +127,7 @@ pub struct Builder {
     delay: Duration,
     cooldown: Duration,
     overload: usize,
+    block_on_batching: bool,
     peer_recovery: bool,
     #[cfg(feature = "rt")]
     drivers: Drivers,
@@ -178,6 +180,7 @@ impl Builder {
             delay: Duration::from_micros(500),
             cooldown: Duration::from_millis(1),
             overload: 32,
+            block_on_batching: true,
             #[cfg(feature = "rt")]
             drivers: Drivers::default(),
             #[cfg(feature = "rt")]
@@ -295,6 +298,32 @@ impl Builder {
     /// Depth permitting a split without waiting for the delay threshold.
     pub fn overload_threshold(&mut self, depth: usize) -> &mut Self {
         self.overload = depth;
+        self
+    }
+
+    /// Group tasks submitted directly by a pool's `block_on` caller.
+    ///
+    /// Enabled by default. A root poll issuing at least the overload
+    /// threshold can place subsequent spawns in groups on the same owner.
+    /// The next poll inherits that hint. Grouping can save CPU for many
+    /// small tasks. For independent, expensive tasks, pass `false` to keep
+    /// taking round-robin owner tickets even in a burst.
+    ///
+    /// Each spawn is published immediately. This option leaves nested
+    /// spawns, submissions outside the runtime and balancing unchanged.
+    /// A task can still move before its first poll.
+    ///
+    /// ```
+    /// let rt = unslow::Builder::new_multi_thread()
+    ///     .worker_threads(4)
+    ///     .overload_threshold(16)
+    ///     .block_on_batching(false)
+    ///     .build()?;
+    /// # drop(rt);
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn block_on_batching(&mut self, enabled: bool) -> &mut Self {
+        self.block_on_batching = enabled;
         self
     }
 
@@ -420,6 +449,7 @@ impl Builder {
             delay: self.delay,
             cooldown: self.cooldown,
             overload: self.overload,
+            block_on_batching: self.block_on_batching,
             peer_recovery: self.peer_recovery,
             #[cfg(feature = "rt")]
             max_blocking: self.drivers.max_blocking,
