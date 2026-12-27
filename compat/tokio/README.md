@@ -39,6 +39,13 @@ the seven identity controls passed and all 1,557 outcomes again matched
 individually. The [combined record](../../experiments/coordinator/combined.jsonl.gz)
 includes the two timeouts and 12 failed assertions.
 
+At `26ab6fb`, the [caller wake change](../../experiments/one-owner/README.md)
+passed all seven identity checks. All 197 test programs ran again. Their
+[named outcomes](../../experiments/one-owner/combined.jsonl.gz) matched
+the [preceding build](../../experiments/roots/combined.jsonl.gz). Both
+records keep the original 14 exceptions. Use
+`python3 -B experiments/one-owner/replay.py` to verify the comparison.
+
 The [fixed input inventory](sources.sha256) covers 401 files from
 `perf/mt-regression-suite` at `50f229db936b630c423c5fb2b7facf7d5772fe31`.
 It includes the full set of top-level scheduler clients and integration

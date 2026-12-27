@@ -53,16 +53,25 @@ run queued tasks. Returning or unwinding relinquishes that right. Outside
 `Runtime::block_on` calls the queue can retain ready work indefinitely.
 Calling `Handle::block_on` alone only polls its root.
 
-With feature `tokio`, the caller also drives a Tokio current-thread reactor.
+With feature `rt` (included by `tokio`), the caller normally drives a
+Tokio current-thread reactor.
 One internal Tokio future polls Unslow jobs from the same owner queue.
 The queue publishes its idle waker under the queue lock, then signals it
 after unlocking. While this waker is registered it is the only wake path
-needed for that lane. A native caller without an adapter uses a condition
-variable shared with the other callers. Tokio controls reactor turns, caller handoff and virtual
-time. A busy child can still delay another task or a timer. Use
+needed for that lane. Tokio controls reactor turns, caller handoff and
+virtual time. A busy child can still delay another task or a timer. Use
 `separate_driver(true)` with enabled I/O or time to run the reactor on its
 own thread if independent progress matters. A paused clock requires the
 caller-driven reactor and the `test-util` feature.
+
+Without `rt`, or with a separate driver, the native caller loop uses
+one condition variable for the queue. Each caller marks its own root
+as about to sleep under the queue lock. An earlier wake sets readiness
+and prevents the wait. A later wake locks the queue and broadcasts to
+possible waiters, since only one of them can poll that root. A local
+join on a running caller just records readiness. The
+[wake study](../experiments/one-owner/README.md) checks early, concurrent
+and stale notifications, plus the cost of four unrelated sleeping roots.
 
 Each adapter poll dispatches at most one Unslow task. When a child wakes
 itself, it returns to the FIFO. If no other work is ready, the adapter

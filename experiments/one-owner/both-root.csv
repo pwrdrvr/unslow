@@ -1,0 +1,6 @@
+method,instructions,lock,mem_xchg,lse,exclusive,outlined_atomics,div,clock_calls,outlined_other_refs,clock_other_refs,symbol
+Root::arm,8,1,0,0,0,0,0,0,0,0,<unslow::scheduler::current_thread::Root>::arm
+Root::disarm,10,1,0,0,0,0,0,0,0,0,<unslow::scheduler::current_thread::Root>::disarm
+Driver::drop,110,1,1,0,0,0,0,0,0,0,<unslow::scheduler::current_thread::Driver as core::ops::drop::Drop>::drop
+Root::wake_by_ref,112,4,2,0,0,0,0,0,0,0,<unslow::scheduler::current_thread::Root as alloc::task::Wake>::wake_by_ref
+Root::wake,33,2,0,0,0,0,0,0,0,0,<unslow::scheduler::current_thread::Root as alloc::task::Wake>::wake

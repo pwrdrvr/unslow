@@ -184,8 +184,11 @@ latency. The repeat had 38 settings with a confirmed regression.
 | [Short independent tasks](experiments/grain/README.md) | Grouping eight tiny calculations saved 68% CPU at eight CPUs. Applying the same grouping to 128 expensive items increased elapsed time by 357%. |
 | [Blocked owner](experiments/rescue/README.md) | A shorter rescue cooldown reduced a four-owner child start p99 from 1.56 to 0.94 ms. Tokio reached 0.08 ms. A blocked poll itself cannot be preempted. |
 | [Serial loopback I/O](compat/tokio/accept/README.md) | Caller-driven I/O reduced CPU per connection by 42–50% relative to the Unslow pool. Tokio's caller was slightly cheaper. |
+| [Local joins](experiments/one-owner/README.md) | Avoiding redundant wakeups reduced CPU per job by 23–25% on the native current-thread path. Stock Tokio's current-thread runtime still used less CPU for this workload. |
 
-The [study index](docs/studies.md) links the full results, machine code,
+The [1, 4 and 8 CPU results](experiments/one-owner/POOLS.md) show the
+latest pool checks on one shared Linux guest. The [study index](docs/studies.md)
+links the full results, machine code,
 system calls, settings and rejected experiments. Each study identifies
 its own source revisions. The [measurement protocol](evidence/README.md)
 explains which comparisons use equal polling budgets.

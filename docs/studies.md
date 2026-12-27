@@ -28,6 +28,14 @@ while median latency rose 28.8%.
 
 ## Admission, replies and migration
 
+[One owner and concurrent callers](../experiments/one-owner/README.md)
+explains how a native caller can skip waking unrelated threads. On a
+shared Linux guest, CPU per local join fell 23–25% in two long
+comparisons at 32 and 128 jobs per wave. A clean rebuild reproduced
+both gains. The default Tokio-backed caller follows
+a different path. Two [placement shortcuts](../experiments/one-owner/PLACEMENT.md)
+made posting faster but delayed complete 32-job requests.
+
 [Direct submissions from a `block_on` caller](../experiments/roots/README.md)
 can benefit from grouping or spreading, depending on task cost. Across
 128 independent jobs at eight owners, turning grouping off reduced elapsed
@@ -49,6 +57,13 @@ the fix. Without a yield they all took at least 100 µs. Two of the
 four-worker cases still had worse p99.9 after the fix.
 
 ## CPU scaling
+
+The [pool controls for 26ab6fb](../experiments/one-owner/POOLS.md)
+give the results for every workload at 1, 4 and 8 CPUs on a shared
+Linux guest. Each Unslow pool won 10 of 21 comparisons by medians
+in both runs. The eight-CPU chain improved in all twelve pairs, while
+socket echo lost at every CPU count. Two injection wins reversed on
+p99.9 after the rebuild.
 
 The [three-processor comparison](../experiments/platform/README.md#which-results-held-on-all-three-machines)
 covers 2,268 processes on [Intel](../experiments/platform/INTEL.md),
