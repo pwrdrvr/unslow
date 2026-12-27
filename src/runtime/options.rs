@@ -14,6 +14,9 @@ pub(crate) struct Threads {
     #[cfg(all(feature = "rt", tokio_unstable))]
     pub(crate) inspection: super::inspection::Inspection,
     pub name: Option<Arc<str>>,
+    thread_name: Option<Arc<str>>,
+    #[cfg(feature = "rt")]
+    keep_alive: Option<std::time::Duration>,
     pub stack: Option<usize>,
     pub start: Option<Callback>,
     pub stop: Option<Callback>,
@@ -29,6 +32,7 @@ impl fmt::Debug for Threads {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Threads")
             .field("name", &self.name)
+            .field("thread_name", &self.thread_name)
             .field("stack", &self.stack)
             .finish_non_exhaustive()
     }
@@ -36,7 +40,8 @@ impl fmt::Debug for Threads {
 
 impl Threads {
     pub(crate) fn worker(&self, name: String) -> thread::Builder {
-        let mut thread = thread::Builder::new().name(name);
+        let mut thread =
+            thread::Builder::new().name(self.thread_name.as_deref().map_or(name, str::to_owned));
         if let Some(n) = self.stack {
             thread = thread.stack_size(n);
         }
@@ -65,6 +70,12 @@ impl Threads {
         self.inspection.configure(b);
         if let Some(name) = &self.name {
             b.name(name.as_ref());
+        }
+        if let Some(name) = &self.thread_name {
+            b.thread_name(name.as_ref());
+        }
+        if let Some(duration) = self.keep_alive {
+            b.thread_keep_alive(duration);
         }
         if let Some(n) = self.stack {
             b.thread_stack_size(n);
@@ -104,6 +115,22 @@ impl Builder {
         let name = name.into();
         assert!(!name.trim().is_empty(), "runtime name shouldn't be empty");
         self.threads.name = Some(name.into());
+        self
+    }
+
+    /// Name scheduler workers, replacement workers and blocking pool threads.
+    /// This leaves the caller's thread and the runtime's [name](Self::name)
+    /// unchanged.
+    pub fn thread_name(&mut self, name: impl Into<String>) -> &mut Self {
+        self.threads.thread_name = Some(name.into().into());
+        self
+    }
+
+    /// Set the idle lifetime of a thread in the Tokio blocking pool.
+    /// Parked async workers keep their normal lifetime.
+    #[cfg(feature = "rt")]
+    pub fn thread_keep_alive(&mut self, duration: std::time::Duration) -> &mut Self {
+        self.threads.keep_alive = Some(duration);
         self
     }
 

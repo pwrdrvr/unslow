@@ -4,6 +4,66 @@ use std::time::Duration;
 use unslow::{Builder, Handle, spawn};
 
 #[test]
+fn worker_label_is_independent_of_runtime_name_and_caller() {
+    let caller = std::thread::current();
+    let rt = Builder::new_multi_thread()
+        .worker_threads(1)
+        .name("service")
+        .thread_name("service-loop")
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        assert_eq!(std::thread::current().name(), caller.name());
+        spawn(async {
+            assert_eq!(std::thread::current().name(), Some("service-loop"));
+            assert_eq!(Handle::current().name(), Some("service"));
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+#[cfg(feature = "rt")]
+fn idle_timeout_retires_the_named_blocking_thread_while_the_owner_lives() {
+    for (caller, drivers) in [(false, false), (false, true), (true, true)] {
+        let (stop, exits) = mpsc::channel();
+        let mut builder = if caller {
+            Builder::new_current_thread()
+        } else {
+            let mut b = Builder::new_multi_thread();
+            b.worker_threads(1);
+            b
+        };
+        if drivers {
+            builder.enable_all();
+        }
+        let rt = builder
+            .thread_name("worker")
+            .thread_keep_alive(Duration::from_millis(10))
+            .on_thread_stop(move || {
+                let _ = stop.send(std::thread::current().id());
+            })
+            .build()
+            .unwrap();
+        let retired = rt.block_on(async {
+            unslow::task::spawn_blocking(|| {
+                let thread = std::thread::current();
+                assert_eq!(thread.name(), Some("worker"));
+                thread.id()
+            })
+            .await
+            .unwrap()
+        });
+        assert_eq!(exits.recv_timeout(Duration::from_secs(3)).unwrap(), retired);
+        let still_live = rt
+            .block_on(rt.spawn(async { std::thread::current().id() }))
+            .unwrap();
+        assert_ne!(retired, still_live);
+    }
+}
+
+#[test]
 fn park_callback_can_submit_and_recheck_without_waiting_for_a_second_edge() {
     let (send, recv) = mpsc::channel();
     let arm = AtomicBool::new(true);
