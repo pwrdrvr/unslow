@@ -250,3 +250,75 @@ fn replacement_binds_the_same_driver_but_the_driver_itself_cannot_block() {
     });
     local::finish(pool, job);
 }
+
+#[cfg(feature = "tokio")]
+#[test]
+fn cooperative_budget_survives_blocking_and_unwind() {
+    use unslow::task::block_in_place;
+    for unwind in [false, true] {
+        let rt = unslow::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(rt.spawn(async move {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(1024);
+            // Fill a channel without spending the caller's cooperative budget.
+            for n in 0..1024 {
+                tx.try_send(n).unwrap();
+            }
+            let mut seen = 0;
+            std::future::poll_fn(|cx| {
+                while let std::task::Poll::Ready(Some(n)) = rx.poll_recv(cx) {
+                    assert_eq!(n, seen);
+                    seen += 1;
+                    if seen == 8 {
+                        let result = std::panic::catch_unwind(|| {
+                            block_in_place(|| {
+                                block_in_place(|| assert!(!unwind, "exit by unwind"));
+                            })
+                        });
+                        assert_eq!(result.is_err(), unwind);
+                    }
+                }
+                assert!(seen > 8 && seen < 1024, "budget was lost after blocking");
+                std::task::Poll::Ready(())
+            })
+            .await;
+        }))
+        .unwrap();
+    }
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn blocking_restores_exactly_the_remaining_cooperative_allowance() {
+    fn take(cx: &mut std::task::Context<'_>, limit: usize) -> usize {
+        for i in 0..limit {
+            match tokio::task::coop::poll_proceed(cx) {
+                std::task::Poll::Ready(g) => g.made_progress(),
+                std::task::Poll::Pending => return i,
+            }
+        }
+        limit
+    }
+    let rt = unslow::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let run = |spent| {
+        rt.block_on(rt.spawn(std::future::poll_fn(move |cx| {
+            let before = take(cx, spent);
+            if spent != 0 {
+                unslow::task::block_in_place(|| unslow::task::block_in_place(|| {}));
+            }
+            std::task::Poll::Ready((before, take(cx, 4096)))
+        })))
+        .unwrap()
+    };
+    let budget = run(0).1;
+    assert!((18..4096).contains(&budget));
+    assert_eq!(run(17), (17, budget - 17));
+    assert_eq!(run(budget), (budget, 0));
+}

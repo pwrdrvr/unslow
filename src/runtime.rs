@@ -89,6 +89,10 @@ struct Drivers {
     busy_events: Option<usize>,
     max_blocking: Option<usize>,
     independent: bool,
+    #[cfg(tokio_unstable)]
+    alt_timer: bool,
+    #[cfg(tokio_unstable)]
+    eager: bool,
     #[cfg(feature = "test-util")]
     paused: Option<bool>,
 }
@@ -298,6 +302,24 @@ impl Builder {
         self
     }
 
+    /// Use Tokio's alternative timer on a dedicated one-worker Tokio
+    /// runtime. Only the driver and direct Tokio calls run there. A
+    /// current-thread runtime uses the ordinary timer, as in Tokio.
+    #[cfg(all(feature = "tokio", tokio_unstable))]
+    pub fn enable_alt_timer(&mut self) -> &mut Self {
+        self.drivers.alt_timer = !self.current_thread;
+        self.enable_time()
+    }
+
+    /// Keep a driver available independently of a worker polling user code.
+    /// Unslow pools already separate the reactor. The option is also passed
+    /// to Tokio for the optional multi-threaded timer driver.
+    #[cfg(all(feature = "tokio", tokio_unstable))]
+    pub fn enable_eager_driver_handoff(&mut self) -> &mut Self {
+        self.drivers.eager = !self.current_thread;
+        self
+    }
+
     /// Give a current-thread runtime a separate reactor thread. This lets
     /// timers and sockets progress even if only `Handle::block_on` is active.
     /// Requires an enabled driver. Pool runtimes always use a separate reactor.
@@ -447,6 +469,12 @@ pub struct Runtime {
     clock: Option<clock::Clock>,
 }
 
+// A borrowed Runtime exposes neither the interior of a running task nor
+// partially updated queue state. Poll rights and entry guards unwind via
+// RAII, and panicking futures are never polled again.
+impl std::panic::RefUnwindSafe for Runtime {}
+impl std::panic::UnwindSafe for Runtime {}
+
 impl fmt::Debug for Runtime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Runtime")
@@ -560,11 +588,7 @@ impl Runtime {
 
     fn owns_thread(&self, id: thread::ThreadId) -> bool {
         #[cfg(feature = "tokio")]
-        if self
-            .driver
-            .as_ref()
-            .is_some_and(|d| d.thread.thread().id() == id)
-        {
+        if self.driver.as_ref().is_some_and(|d| d.owns_thread(id)) {
             return true;
         }
         self.threads.iter().any(|t| t.thread().id() == id)
@@ -592,10 +616,7 @@ impl Drop for Runtime {
         }
         #[cfg(feature = "tokio")]
         if let Some(driver) = self.driver.take() {
-            let _ = driver.stop.send(());
-            if !background {
-                let _ = driver.thread.join();
-            }
+            driver.shutdown(background);
         }
     }
 }
@@ -768,9 +789,13 @@ impl Metrics {
 pub type RuntimeMetrics = Metrics;
 
 #[cfg(feature = "tokio")]
-struct Driver {
-    stop: tokio::sync::oneshot::Sender<()>,
-    thread: thread::JoinHandle<()>,
+enum Driver {
+    Dedicated {
+        stop: tokio::sync::oneshot::Sender<()>,
+        thread: thread::JoinHandle<()>,
+    },
+    #[cfg(tokio_unstable)]
+    Alternative(Box<tokio::runtime::Runtime>),
 }
 
 #[cfg(feature = "tokio")]
@@ -794,16 +819,70 @@ impl Drivers {
         if self.time {
             builder.enable_time();
         }
+        #[cfg(tokio_unstable)]
+        if self.eager {
+            builder.enable_eager_driver_handoff();
+        }
     }
 }
 
 #[cfg(feature = "tokio")]
 impl Driver {
+    fn owns_thread(&self, id: thread::ThreadId) -> bool {
+        match self {
+            Self::Dedicated { thread, .. } => thread.thread().id() == id,
+            #[cfg(tokio_unstable)]
+            Self::Alternative(rt) => rt.metrics().worker_thread_id(0) == Some(id),
+        }
+    }
+
+    fn shutdown(self, background: bool) {
+        match self {
+            Self::Dedicated { stop, thread } => {
+                let _ = stop.send(());
+                if !background {
+                    let _ = thread.join();
+                }
+            }
+            #[cfg(tokio_unstable)]
+            // A normal external drop must also drain the alternate wheels.
+            // A stock poll or blocking task must never join its own pool.
+            Self::Alternative(rt) => {
+                if background || tokio::runtime::Handle::try_current().is_ok() {
+                    rt.shutdown_background();
+                } else {
+                    drop(rt);
+                }
+            }
+        }
+    }
+
     fn start(
         config: Config,
         drivers: Drivers,
         batching: bool,
     ) -> io::Result<(Arc<Core>, Option<Self>)> {
+        #[cfg(tokio_unstable)]
+        if drivers.alt_timer {
+            if batching {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the alternative timer does not support I/O batching",
+                ));
+            }
+            let mut builder = tokio::runtime::Builder::new_multi_thread();
+            builder
+                .worker_threads(1)
+                .thread_name("unslow-alt-io")
+                .enable_alt_timer();
+            drivers.apply(&mut builder);
+            config.threads.blocking(&mut builder);
+            let target = context::bridge_driver(&mut builder);
+            let rt = builder.build()?;
+            let core = Core::new(config, Some(rt.handle().clone()));
+            target.set(Arc::downgrade(&core)).unwrap();
+            return Ok((core, Some(Self::Alternative(Box::new(rt)))));
+        }
         // Full interoperability includes a real Tokio context for cooperative
         // channel budgets and stock dependencies even with I/O and time off.
         // The lighter tokio feature still supports owner-only pools.
@@ -848,6 +927,6 @@ impl Driver {
                 }
             })?;
         let core = receive.recv().map_err(io::Error::other)??;
-        Ok((core, Some(Self { stop, thread })))
+        Ok((core, Some(Self::Dedicated { stop, thread })))
     }
 }

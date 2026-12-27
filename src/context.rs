@@ -219,6 +219,15 @@ pub(crate) enum Scope {
 pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
     #[cfg(feature = "tokio")]
     let driver = handle.core.driver.as_ref().map(|h| h.enter());
+    EnterGuard {
+        _restore: install(handle, scope),
+        #[cfg(feature = "tokio")]
+        _driver: driver,
+        _thread: PhantomData,
+    }
+}
+
+fn install(handle: &Handle, scope: Scope) -> Restore {
     let (previous, depth) = CURRENT.with_borrow_mut(|slot| {
         let depth = slot.as_ref().map_or(1, |c| c.depth + 1);
         let physical = match scope {
@@ -242,15 +251,36 @@ pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
         });
         (previous, depth)
     });
-    EnterGuard {
-        _restore: Restore {
-            previous: Mutex::new(previous),
-            depth,
-        },
-        #[cfg(feature = "tokio")]
-        _driver: driver,
-        _thread: PhantomData,
+    Restore {
+        previous: Mutex::new(previous),
+        depth,
     }
+}
+
+// The alternative timer is only available with a stock multi-thread
+// scheduler. Its worker already has a Tokio context. Pair each stock poll
+// with just the Unslow half of enter(), including nested stock polls.
+#[cfg(all(feature = "tokio", tokio_unstable))]
+pub(crate) fn bridge_driver(
+    builder: &mut tokio::runtime::Builder,
+) -> Arc<std::sync::OnceLock<std::sync::Weak<Core>>> {
+    thread_local! {
+        static RESTORE:RefCell<Vec<Option<Restore>>> = const { RefCell::new(Vec::new()) };
+    }
+    let target = Arc::new(std::sync::OnceLock::<std::sync::Weak<Core>>::new());
+    let src = target.clone();
+    builder.on_before_task_poll(move |_| {
+        let scope = src
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .map(|core| install(&Handle { core }, Scope::Driver));
+        RESTORE.with_borrow_mut(|v| v.push(scope));
+    });
+    builder.on_after_task_poll(move |_| {
+        let scope = RESTORE.with_borrow_mut(|v| v.pop());
+        drop(scope);
+    });
+    target
 }
 
 // An owning Runtime can itself be a thread-local. Do not try to re-enter
@@ -287,10 +317,22 @@ pub(crate) fn block_in_place<F: FnOnce() -> R, R>(f: F) -> R {
     let _permit = current.as_ref().and_then(|(physical, handle)| {
         (!matches!(physical, Physical::External)).then(|| guard(handle, Scope::Blocking))
     });
-    // Also suspend the entered Tokio budget and its blocking-context check.
-    // This does not move an Unslow task onto a Tokio worker.
+    // Tokio suspends the task budget on entry. Its worker-local restoration
+    // path isn't available on an Unslow worker. Save the *remaining* budget
+    // outside that call, including across unwind. The body has no await.
     #[cfg(feature = "tokio")]
-    return tokio::task::block_in_place(f);
+    {
+        let mut section = pin!(tokio::task::unconstrained(async move {
+            tokio::task::block_in_place(f)
+        }));
+        match section
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        {
+            Poll::Ready(value) => value,
+            Poll::Pending => unreachable!("synchronous blocking section"),
+        }
+    }
     #[cfg(not(feature = "tokio"))]
     f()
 }

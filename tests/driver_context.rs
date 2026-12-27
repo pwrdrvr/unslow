@@ -109,3 +109,38 @@ fn shutdown_from_driver_rejects_new_submissions() {
     unslow::block_on(task).unwrap();
     assert_eq!(handle.metrics().live, 0);
 }
+
+#[cfg(tokio_unstable)]
+#[test]
+fn alt_timer_keeps_stock_service_and_explicit_application_placement_distinct() {
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_alt_timer()
+        .enable_eager_driver_handoff()
+        .enable_all()
+        .build()
+        .unwrap();
+    let id = runtime.handle().id();
+    runtime.block_on(async {
+        let (server, worker) = ::tokio::spawn(async move {
+            assert_eq!(Handle::current().id(), id);
+            assert_eq!(unslow::worker_id(), None);
+            let server = thread::current().id();
+            ::tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            let worker = unslow::spawn(async move {
+                assert_eq!(unslow::worker_id(), Some(0));
+                assert_eq!(Handle::current().id(), id);
+                ::tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                thread::current().id()
+            })
+            .await
+            .unwrap();
+            assert_eq!(Handle::current().id(), id);
+            (server, worker)
+        })
+        .await
+        .unwrap();
+        assert_ne!(server, worker);
+    });
+    assert_eq!(runtime.metrics().spawns, 1);
+}
