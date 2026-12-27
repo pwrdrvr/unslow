@@ -66,8 +66,10 @@ def summarize(items):
         result["cpu_rate_p99_pairs"] = sum(r["directions"] or 0 for r in runs)
         result["pair_passes"] = sum(r["blockWins"] or 0 for r in runs)
         result["pass_after_omission"] = sum(r["stable"] or 0 for r in runs)
-        result["min_window_ms"] = round(min(m[12] for r in runs for m in r["med"]), 3)
-        result["max_window_ms"] = round(max(m[12] for r in runs for m in r["med"]), 3)
+        elapsed = explore.METRICS.index("elapsed_ms")
+        windows = [m[elapsed] for r in runs for m in r["med"]]
+        result["min_window_ms"] = round(min(windows), 3)
+        result["max_window_ms"] = round(max(windows), 3)
         if info["demand"]:
             result["classification"] = "paced"
             for k in (

@@ -64,5 +64,7 @@ python3 -B -m wide.bulk ../../target/wide
 python3 -B -m wide.bulk ../../target/wide --check
 ```
 
-For archived comparisons use the last command with the corresponding
-results folder.
+Use the current reporting checkout for replay. The Hyper client does
+not provide the extra process clock measured around oha. In the
+per-arm CSV, leave its `process_rate` field blank. For archived
+comparisons use the last command with the corresponding results folder.

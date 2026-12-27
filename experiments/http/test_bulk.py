@@ -1,5 +1,12 @@
 from collections import Counter, defaultdict
+from contextlib import redirect_stdout
+import csv
+import gzip
+import io
 from itertools import pairwise, permutations
+import json
+from pathlib import Path
+import tempfile
 import unittest
 import run
 from wide import bulk, plan
@@ -74,3 +81,66 @@ class LongTransfers(unittest.TestCase):
         for broken in (rows[:-1], rows + [rows[0]]):
             with self.assertRaises(ValueError):
                 bulk.grouped(broken)
+
+    def test_replay_with_both_clocks(self):
+        machine = dict(cores=[[i] for i in range(32)], arch="x86_64")
+        stats = dict(user_us=20, sys_us=10, switches=3, voluntary=1, involuntary=2)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            for seed in bulk.SEEDS:
+                with gzip.open(path / f"bulk-{seed}.jsonl.gz", "wt") as f:
+                    for s in bulk.cases(seed):
+                        outside = s["client"] == "oha"
+                        n = s["jobs"]
+                        warm = 0 if outside else 8 * s["lanes"]
+                        sent, received = run.expected(s["route"], s["size"], n, s["lanes"], outside)
+                        count = (n + warm) // s["lanes"]
+                        web = dict(
+                            stats,
+                            calls=n + warm,
+                            connections=s["lanes"],
+                            at_most_one_call=0,
+                            min_calls=count,
+                            max_calls=count,
+                        )
+                        load = dict(
+                            costs=stats,
+                            jobs=n,
+                            warm=warm,
+                            elapsed_ns=1000000,
+                            p50_ns=1,
+                            p99_ns=5,
+                            p999_ns=7,
+                            max_ns=8,
+                            received=received,
+                        )
+                        programs = dict(application="b" * 64)
+                        if outside:
+                            load.update(status=200, errors=0, process_ns=2000000)
+                            programs["oha"] = plan.OHA["x86_64"]
+                        else:
+                            load.update(ids=n * (n - 1) // 2, sent=sent)
+                        row = dict(
+                            spec=s,
+                            load=load,
+                            web=web,
+                            catalog=None,
+                            machine=machine,
+                            masks=plan.masks(machine["cores"], s["panel"]),
+                            binaries=programs,
+                            ticks=10,
+                            steal=0,
+                        )
+                        print(json.dumps(row), file=f)
+            with redirect_stdout(io.StringIO()):
+                bulk.output(path, False)
+                bulk.output(path, True)
+            with gzip.open(path / "bulk-medians.csv.gz", "rt") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), 48)
+            for r in rows:
+                self.assertEqual(r["process_rate"] == "", r["case"].startswith("hyper-"))
+            with self.assertRaises(ValueError):
+                partial = bulk.read(path)
+                next(r["load"] for r in partial if r["spec"]["client"] == "oha").pop("process_ns")
+                list(bulk.transfers.per_arm(partial))

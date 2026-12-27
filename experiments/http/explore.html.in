@@ -326,6 +326,7 @@ let metric = 0;
 const layouts = [
   "Server widths",
   "Transfer widths",
+  "8 GiB streams",
   "Client builds",
   "Long echo",
   "Basket load",
@@ -574,7 +575,7 @@ function breakdown(x) {
 }
 function widths(x) {
   const view = el("widths");
-  if (!["Server widths", "Transfer widths", "Proxy widths"].includes(x.study)) {
+  if (!["Server widths", "Transfer widths", "Proxy widths", "8 GiB streams"].includes(x.study)) {
     const order = items.filter((y) =>
       y.folder === x.folder && y.study === x.study && y.demand === x.demand && y.panel === x.panel &&
       y.jobs === x.jobs && y.lanes === x.lanes &&

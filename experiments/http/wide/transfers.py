@@ -103,6 +103,10 @@ def per_arm(rows):
     for (seed, case, arm), items in sorted(index.items()):
         run.require(len(items) == 8, "block count")
         values = [report.costs(r) for r in items]
+        # The checked client times requests after warmup. Only the oha
+        # launcher records an independent full-process clock.
+        process = ["process_ns" in r["load"] for r in items]
+        run.require(all(process) or not any(process), "partial client process clock")
         yield dict(
             seed=seed,
             case=case,
@@ -113,7 +117,9 @@ def per_arm(rows):
             max_ms=round(max(r["load"]["elapsed_ns"] for r in items) / 1e6, 2),
             process_rate=round(
                 median(r["load"]["jobs"] * 1e9 / r["load"]["process_ns"] for r in items), 3
-            ),
+            )
+            if all(process)
+            else "",
             **{k: round(median(v[k] for v in values), 6) for k in values[0]},
         )
 

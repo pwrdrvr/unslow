@@ -12,6 +12,7 @@ import report
 from run import require
 import screen
 from wide import (
+    bulk,
     client,
     confirm,
     plan,
@@ -70,6 +71,9 @@ def datasets():
         folder = WIDE / f"{host}-transfers"
         if folder.exists():
             yield folder, "Transfer widths", transfers.grouped(transfers.read(folder))
+        folder = WIDE / f"{host}-bulk"
+        if folder.exists():
+            yield folder, "8 GiB streams", bulk.grouped(bulk.read(folder))
         folder = WIDE / f"{host}-service"
         if folder.exists():
             yield folder, "Basket load", service.grouped(service.read(folder))
