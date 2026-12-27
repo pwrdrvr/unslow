@@ -66,6 +66,23 @@ different cooperative stopping points. The patch also changes outer
 worker turns, so these runs cannot assign the effect to one instruction.
 All four follow-up executables reported 18,000 polls here.
 
+A [receive-count model](frames.py) also explains why a 6.27% change in
+polls can affect the middle of the distribution. Each task yields
+**after** timing every 32nd batch. That gives 93 stretches of 2,048
+receives and a final stretch of 1,536. The next receive after an exhausted
+allowance must wait for a fresh poll. With 128 credits, the predicted
+stops are before the first receive of batches 3, 5, …, 31. With 127,
+they fall within batches 2, 4, …, 32, after 63 down to 48 receives.
+
+The model predicts 16,872 versus 18,000 interrupted batch timers, with
+34,872 of 36,000 positions changing status. With 127 credits, if those
+batches all take longer, the original nearest-rank p50 is the last
+uninterrupted sample. The model only predicts stopping points.
+It matches the total polls in **192 of 192** frame launches across all
+worker counts, plus **768 of 768** refresh and renew launches without the
+channel. Those controls needed 1,128 polls each for the 12 initial polls
+and 93 explicit yields per task. No individual stop timestamps were recorded.
+
 Across one, four and eight workers, `adapt` used less CPU in every one
 of 24 paired chain runs. `restart` used more in all 24. The change to
 wake ownership alone was smaller. In 106 case/width/series cells,
@@ -115,6 +132,7 @@ From the repository root, Python 3.10 or later suffices for saved runs.
 study=compat/tokio/credits
 python3 -B -m unittest discover -s "$study"
 python3 -B "$study/summary.py" --check
+python3 -B "$study/frames.py"
 python3 -B "$study/effects.py" delivery
 ```
 
