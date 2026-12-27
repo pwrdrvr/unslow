@@ -1,0 +1,59 @@
+# Replaying the HTTP comparisons offline
+
+From the repository root, with Python 3.11 or later, run
+
+```sh
+python3 -B experiments/http/verify.py
+python3 -B experiments/http/explore.py
+```
+
+Open `experiments/http/target/unslow-http.html` in a browser. The HTML
+contains the styles, code and observations. It needs no server or
+network. The links to the raw files and methods go to GitHub.
+
+## Where to start
+
+* **Service with a dependency.** On Intel choose Basket · 8 child tasks,
+  Web server, Server widths · 16 workers. The separate TCP price process
+  has dedicated CPUs. Change the worker count or switch to Server
+  placement to see the cost of using a pool and an event loop per worker.
+* **Keep-alive.** Choose Upload · 64 KiB, Web server, Transfer widths.
+  At maximum demand compare eight and 32 workers with the same 32 CPUs
+  available to the server. Check the acceptance counts beneath the chart.
+  Select the paced version for controlled demand.
+* **Changing the load generator.** Choose the HTTP client on Intel.
+  Client builds changes oha itself. Initial changes a separate Hyper
+  load generator with checked replies. The server stays on Tokio.
+* **Proxy.** Select Pingora for the shared upstream pool or for a
+  separate pool key per client where available. Its accepted sockets
+  belong to the origin. Watch for extra opens after warmup.
+* **Across machines.** Choose Echo, Web server, Long echo and expand
+  Compare machines. The same configuration is available on Intel,
+  AMD and Graviton3. The [replication summary](wide/REPLICATION.md)
+  compares both orders on all three.
+
+## Units and coverage
+
+Each setting has two independent launch orders on the same machine.
+Each order has eight blocks. A block supplies a Tokio and an Unslow
+observation for that setting. Every timed HTTP launch in the 32-vCPU
+archive appears once. The page excludes smoke runs, non-HTTP jobs,
+eight-vCPU runs and extra statistical contrasts made from the same
+observations. The [selection study](wide/FOLLOWUP.md) covers the
+separate question of choosing a width on a different order.
+
+CPU includes user and system time from all roles per measured reply.
+The tables use ratios of medians. Bars compare individual pairs.
+A pass requires the [existing CPU, throughput and two tail limits](screen.py).
+A colored dot summarizes classifications across orders. A paced rate
+is a demand target and does not receive a throughput score.
+
+The CSV button exports 32 rows for the selected pair of configurations.
+Block and launch positions start at one in the CSV and at zero in the
+raw JSONL. Time columns use the units in their names. CPU fields and
+`switches` are per reply. The page multiplies switches by 1,000 for
+display. `rate` is replies per second. `steal` counts machine-wide
+guest steal ticks during the launch. `one` counts sockets with at
+most one call. `opens` counts new Pingora origin sockets after
+warmup. Unavailable measurements are blank. The source JSONL retains
+the original integer counters, topology, CPU masks and program hashes.

@@ -10,6 +10,7 @@ import re
 import unittest
 
 import calls
+import explore
 import keepalive
 import report
 import run
@@ -26,6 +27,7 @@ from wide import (
     plan,
     proxy_width,
     replay,
+    replication,
     transfers,
     upstream,
     width,
@@ -146,6 +148,7 @@ def main():
     ):
         results.update(inventory(HERE / folder, n))
     print("Eight-vCPU studies verified")
+    wide_trials = 0
     for name, revision, arch, cores, files in (
         ("intel", PRIMARY, "x86_64", 16, 9),
         ("amd", PRIMARY, "x86_64", 32, 11),
@@ -170,8 +173,12 @@ def main():
                 layout(folder)
         counts = inventory(folder, files, machine(folder, revision, arch, cores))
         print(name, counts["trials"], "HTTP trials,", counts["replies"], "measured replies")
+        wide_trials += counts["trials"]
         results.update(counts)
     print(len(holdout.save(WIDE, True)), "held-out comparisons verified")
+    page = explore.compile_data()
+    run.require(len(page["items"]) * 32 == wide_trials, "HTTP launch count on offline page")
+    replication.save(page, True)
     print("Verified archive counts")
     for name, count in sorted(results.items()):
         print(f"{name:20} {count:>12,}")

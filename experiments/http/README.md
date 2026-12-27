@@ -6,6 +6,17 @@ counts, fixed workloads, orders, comparisons and the
 [worker-count chart](wide/results/intel-followup/echo-width.svg).
 This takes Python 3.11+ and uses only local data.
 
+[Compare machines and outcomes](wide/REPLICATION.md). Among 55
+uncapped settings common to all three machines, two short Hyper server
+tests passed all four limits in both orders on each machine. Nine used
+less combined CPU and served more replies per second in all six
+comparisons of medians.
+
+Build the [offline comparison page](EXPLORER.md) with
+`python3 -B experiments/http/explore.py`. Choose the endpoint and
+connection layout, check the two orders separately and download the
+individual launches for the selected comparison.
+
 **[How much survives tuning both runtimes?](wide/FOLLOWUP.md#choosing-the-fastest-width-on-a-different-order)**
 On a 32-vCPU Intel guest, choosing the fastest pool on one order
 seed and evaluating it on the other gave 16 workers for the basket

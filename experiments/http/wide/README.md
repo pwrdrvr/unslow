@@ -1,5 +1,10 @@
 # Two randomized runs on 32 vCPUs
 
+The [replication table](REPLICATION.md) compares all 57 matched
+settings, including two paced controls, on the three machines.
+The [offline explorer](../EXPLORER.md) includes the later studies
+and per-launch data.
+
 The [Intel width check](results/intel-followup/README.md) qualifies
 the initial result. At the same 32-vCPU allowance, a smaller stock
 pool could beat the 32-worker Unslow server on echo. The basket

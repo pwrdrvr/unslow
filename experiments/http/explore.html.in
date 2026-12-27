@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Unslow • HTTP benchmarks</title>
+<style>
+:root{--paper:#f5f6f4;--ink:#172b2c;--soft:#516465;--edge:#d9e1df;--green:#00695d;--mint:#e1f3ed;--hot:#9f4226;--peach:#fae8de;--neutral:#e9eeec;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
+*{box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);font-size:14px;line-height:1.45;margin:0;background:var(--paper);font-variant-numeric:tabular-nums}
+main,nav{max-width:1360px;margin:auto;padding:0 34px}
+header{background:#123333;color:#fff}
+nav,.spread,.inline,.buttons,.step,.chip,.key{display:flex;align-items:center;gap:10px}
+nav,.spread{justify-content:space-between}
+nav{height:60px}
+nav strong{font-size:20px;letter-spacing:-.6px}
+nav small{font-size:13px;color:#bcd0cc}
+nav svg{width:28px;height:24px;fill:#77dbc6}
+nav a{color:#e1f5f0;text-decoration:none;font-size:13px}
+nav .sep{color:#64827e;margin:0 2px}
+a{color:var(--green);text-underline-offset:3px}
+button,select{font:inherit;color:inherit;cursor:pointer}
+button{border:none;background:none;padding:0;text-align:left}
+button,select,a,summary{outline-offset:4px}
+button:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #4c8ac0}
+.intro{padding:24px 0 21px;align-items:flex-end;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(26px,2.5vw,36px);line-height:1.14;letter-spacing:-1.3px;font-weight:670}
+h2{font-size:24px;letter-spacing:-.7px;line-height:1.25}
+h3{font-size:16px;letter-spacing:-.25px}
+.muted,.note,small{color:var(--soft)}
+.intro p{margin-top:5px}
+small,.note{font-size:12px}
+.buttons{padding:3px;border-radius:9px;background:#e7ebe8;gap:1px}
+.buttons button{border-radius:6px;padding:7px 13px;font-size:13px;font-weight:600;text-align:center}
+.buttons button:hover{background:#ffffff80}
+.buttons button[aria-pressed=true]{background:#fff;box-shadow:0 1px 3px #18373325;color:var(--green)}
+.grid{display:grid;grid-template-columns:265px minmax(0,1fr);gap:18px;align-items:start}
+aside,article{background:#fff;border-radius:12px;border:1px solid var(--edge)}
+aside{padding:16px 0 10px;overflow:hidden}
+.filters{padding:0 15px}
+select{padding:8px 10px;border-radius:6px;border:1px solid #bdcac6;background:white;width:100%;font-size:14px;font-weight:550;min-height:38px}
+label,.eyebrow{display:block;font-size:11px;letter-spacing:1.15px;text-transform:uppercase;color:var(--soft);font-weight:650}
+label{margin:0 0 6px}
+select+label{margin-top:13px}
+#count{font-size:12px;margin:15px 0 9px;color:var(--soft)}
+#list{max-height:560px;overflow:auto;scrollbar-width:thin;padding:0 7px 4px}
+.step{padding:10px 10px;width:100%;justify-content:space-between;border:1px solid transparent;border-radius:8px;margin:1px 0}
+.step:hover{background:var(--paper)}
+.step[aria-pressed=true]{background:#edf8f5;border-color:#9bcec2;color:#004e45}
+.step strong{font-size:13px;font-weight:630}
+.step small{display:block;margin-top:2px;font-size:11.5px}
+.step em{font-size:10px;font-style:normal}
+.dot{border-radius:50%;background:#fff;border:2px solid #82908c;width:9px;height:9px;flex:none;display:inline-block}
+.dot.pass{background:var(--green);border-color:var(--green)}
+.dot.fail{background:#ce693a;border-color:#ce693a}
+.dot.mixed{border:0;background:linear-gradient(90deg,#778682 50%,#d3dcd8 50%)}
+.key{padding:12px 13px 4px;border-top:1px solid var(--edge);font-size:11px;color:var(--soft);flex-wrap:wrap;gap:10px}
+.key span{display:flex;align-items:center;gap:4px}
+article{min-width:0;overflow:hidden}
+.pad{padding:20px 24px}
+.top{border-bottom:1px solid var(--edge)}
+.top h2{margin-top:4px}
+.top p{margin-top:7px}
+.top .spread{align-items:flex-start;flex-wrap:wrap}
+.chip{font-size:12px;padding:4px 9px;font-weight:600;background:var(--neutral);border-radius:5px;display:inline-flex;white-space:nowrap;line-height:1.3}
+.chip.pass{color:var(--green);background:var(--mint)}
+.chip.fail{color:var(--hot);background:var(--peach)}
+.facts{display:flex;flex-wrap:wrap;gap:8px 16px;color:var(--soft);font-size:12px;margin-top:13px}
+.facts b{color:var(--ink);font-weight:600}
+.seed{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.seed section{padding:17px 22px 15px}
+.seed section+section{border-left:1px solid var(--edge)}
+.seed h3 span{font-size:12px;font-weight:450;color:var(--soft);margin-left:3px}
+table{border-collapse:collapse;width:100%;text-align:right;font-size:13px;white-space:nowrap}
+td,th{padding:8px 5px;border-bottom:1px solid #eaf0ee;font-weight:450}
+th{font-size:12px;color:var(--soft)}
+td:first-child,th:first-child{text-align:left;padding-left:0}
+th:last-child,td:last-child{padding-right:0}
+td:last-child{font-weight:620}
+tr:last-child td{border:0}
+.metrics td:last-child{font-size:14px}
+.positive{color:var(--green)}
+.negative{color:var(--hot)}
+.score{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;padding-top:8px;margin-top:2px;border-top:1px solid var(--edge);font-size:12px}
+.chart{border-top:1px solid var(--edge);padding:16px 23px}
+.chart .buttons button{padding:5px 9px;font-size:12px}
+.chart .spread{flex-wrap:wrap;gap:7px}
+.chart svg{display:block;width:100%;margin:6px 0;overflow:visible}
+.chart text{font-size:12px;fill:var(--soft);font-family:inherit}
+.footbar{padding:12px 23px;background:#f5faf8;border-top:1px solid var(--edge)}
+.footbar p{margin-top:4px}
+#connections .inline{align-items:flex-start}
+details{border-top:1px solid var(--edge)}
+summary{font-weight:600;padding:13px 23px;cursor:pointer}
+summary:hover{color:var(--green)}
+details .pad{padding-top:0}
+details p+p{margin-top:8px}
+.scroll{max-width:100%;overflow-x:auto}
+#breakdown table{min-width:525px}
+#machines button{color:var(--green);text-decoration:underline;text-underline-offset:3px}
+#machines p{margin-bottom:6px}
+#machines table{min-width:480px}
+#breakdown th{color:var(--ink);background:var(--paper)}
+#breakdown td:last-child{font-weight:450}
+#widths{border-top:1px solid var(--edge);padding:15px 23px}
+#widths:empty{display:none}
+#widths table{min-width:470px}
+#widths td:last-child{font-weight:450}
+#widths button{color:var(--green);text-decoration:underline;text-underline-offset:3px}
+#widths .chosen{background:var(--mint);font-weight:600}
+#widths .best{font-weight:680}
+#widths p{margin-top:7px}
+#widths :is(td,th):first-child{padding-left:5px}
+#widths :is(td,th):last-child{padding-right:5px}
+.under{margin:14px 0 34px;gap:15px;flex-wrap:wrap}
+.under a,.under button{color:var(--green);font-size:13px;font-weight:600}
+#mobile{display:none}
+.lead{font-weight:620}
+.warning{font-size:12px;color:var(--hot);margin-top:7px}
+@media(max-width:1090px){
+main,nav{padding-left:22px;padding-right:22px}
+.grid{grid-template-columns:224px minmax(0,1fr);gap:14px}
+.seed section{padding:13px}
+.step small{font-size:11px}
+.pad,.chart,summary,.footbar{padding-left:16px;padding-right:16px}
+th,td{padding-left:3px;padding-right:3px;font-size:12px}
+}
+@media(max-width:970px){
+.grid{display:block}
+aside{padding:12px;margin-bottom:12px}
+.filters{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:5px 12px;padding:0}
+.filters label{grid-row:1;margin:0}
+#count,#list,.key{display:none}
+#mobile{display:contents}
+#setup{max-width:100%}
+.filters select{min-width:0}
+}
+@media(max-width:700px){
+main,nav{padding-left:12px;padding-right:12px}
+nav{height:51px}nav strong{font-size:18px}
+nav small,nav .sep{display:none}
+.intro{align-items:stretch;gap:13px;padding:18px 1px 12px}
+.intro p{font-size:13px}
+.intro .buttons{width:100%}
+.buttons button{flex:auto}
+.filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px 8px}
+#mobile label{grid-row:3;grid-column:1/-1;margin-top:6px}
+#setup{grid-row:4;grid-column:1/-1}
+.filters select{font-size:13px}
+.seed{display:block}
+.seed section+section{border-left:none;border-top:1px solid var(--edge)}
+.seed section{padding:14px}
+.pad{padding:15px 14px}
+h2{font-size:21px}
+.facts{gap:3px 12px}
+.chart .buttons{width:100%}
+.chart .buttons button{font-size:11px;padding:6px 3px}
+th,td{padding:6px 3px}
+.score{font-size:11.5px}
+.under{justify-content:flex-start}
+}
+@media print{
+header,aside,.buttons,.under{display:none}
+main{padding:0}.grid{display:block}.seed{display:grid}
+body{background:#fff;font-size:12px}article{border:0}
+}
+</style>
+</head>
+<body>
+<header><nav><div class="inline"><svg viewBox="0 0 32 25" aria-hidden="true"><path d="M0 24 12 1h6L6 24zm10 0L22 1h6L16 24zm10 0L30 5l2 6-6 13z"/></svg><strong>Unslow</strong><span class="sep">/</span><small>HTTP benchmarks</small></div><a id="source" target="_blank" rel="noopener">View source data ↗</a></nav></header>
+<main>
+<div class="spread intro">
+  <div><h1>HTTP/1.1 on 32 vCPUs</h1><p class="muted" id="intro"></p></div>
+  <div id="hosts" class="buttons" aria-label="Machine" role="group"></div>
+</div>
+<div class="grid">
+<aside aria-label="Choose a comparison">
+  <div class="filters">
+    <label for="route">Workload</label><select id="route"></select>
+    <label for="endpoint">Runtime changed</label><select id="endpoint"></select>
+    <div id="mobile"><label for="setup">Configuration</label><select id="setup"></select></div>
+    <div id="count"></div>
+  </div>
+  <div id="list" role="group" aria-label="Configuration"></div>
+  <div class="key"><span><i class="dot pass"></i>Two wins</span><span><i class="dot fail"></i>Two losses</span><span><i class="dot mixed"></i>Mixed</span><span><i class="dot"></i>Other / paced</span></div>
+</aside>
+<div style="min-width:0">
+  <article aria-live="polite" aria-atomic="false">
+    <div id="title" class="pad top"></div>
+    <div class="seed" id="medians"></div>
+    <div class="chart">
+      <div class="spread"><h3>Each paired block</h3><div id="metrics" class="buttons" role="group" aria-label="Plotted metric"></div></div>
+      <div id="plot"></div><p class="note" id="plotnote"></p>
+    </div>
+    <div id="connections" class="footbar"></div>
+    <div id="widths"></div>
+    <details id="multihost"><summary>Compare machines</summary><div class="pad" id="machines"></div></details>
+    <details><summary>CPU, switches and latency</summary><div class="pad" id="breakdown"></div></details>
+    <details><summary>How to read these results</summary><div class="pad" id="method"></div></details>
+  </article>
+  <div class="spread under"><span id="id" class="note"></span><button id="csv" type="button">Download 32 launches ↓ CSV</button></div>
+</div>
+</div>
+</main>
+<script id="observations" type="application/json">__RESULTS__</script>
+<script>
+"use strict";
+
+const el = (id) => document.getElementById(id);
+const { items, fields } = JSON.parse(el("observations").textContent);
+const hosts = { intel: "Intel", amd: "AMD", arm: "Graviton3" };
+const machine = {
+  intel: "Xeon Platinum 8488C · 16 cores with SMT",
+  amd: "EPYC 9R14 · 32 cores",
+  arm: "Graviton3 · 32 cores",
+};
+const routes = {
+  fork: "Basket · 8 child tasks",
+  quote: "Basket · inline",
+  upload: "Upload · 64 KiB",
+  echo: "Echo · 64 KiB",
+  download: "Download · 64 KiB",
+  large: "Echo · 1 MiB",
+  proxy: "Pingora · 256 bytes",
+};
+const endpoints = { server: "Web server", client: "HTTP client", proxy: "Reverse proxy" };
+const names = [
+  "CPU / reply",
+  "Replies/s",
+  "p99",
+  "p99.9",
+  "p50",
+  "Maximum",
+  "Server CPU",
+  "Client CPU",
+  "Price CPU",
+  "User CPU",
+  "System CPU",
+  "Switches / 1k replies",
+  "Request window",
+  "Client process",
+];
+const units = ["µs", "", "ms", "ms", "ms", "ms", "µs", "µs", "µs", "µs", "µs", "", "ms", "ms"];
+const scales = [.001, 1, .001, .001, .001, .001, .001, .001, .001, .001, .001, 1000, 1, 1];
+const notes = {
+  fork:
+    "The server parses eight items, queries a separate TCP price service, then spawns and joins eight tasks to compute the bill.",
+  quote:
+    "The server parses the same basket and queries the same TCP price service. It computes all eight items inline.",
+  echo: "Each POST streams its body back to the caller.",
+  large: "Each POST streams its 1 MiB body back to the caller.",
+  upload: "Each POST sends 64 KiB and receives a two-byte acknowledgment.",
+  download: "Each request receives a 64 KiB response.",
+  proxy:
+    "A Pingora 0.9.1 proxy forwards traffic to a separate HTTP origin. The origin returns 256 bytes per reply.",
+};
+const status = {
+  pass: "Two wins",
+  fail: "Two losses",
+  mixed: "Mixed",
+  other: "Other",
+  paced: "Fixed rate",
+};
+const singular = { win: "Win", loss: "Loss", other: "Other", paced: "Fixed rate" };
+const tone = { win: "pass", loss: "fail", other: "other", paced: "paced" };
+const esc = (s) =>
+  String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll(
+    '"',
+    "&quot;",
+  );
+const fmt = (v, n = 0) =>
+  v.toLocaleString("en-US", { minimumFractionDigits: n, maximumFractionDigits: n });
+const sign = (v) => {
+  const digits = [5, 10].some(t => Math.abs(Math.abs(v) - t) < .05) ? 3 : 1;
+  return Math.abs(v) < .05 ? "≈0%" : (v < 0 ? "−" : "+") + fmt(Math.abs(v), digits) + "%";
+};
+const cls = (v, k) => Math.abs(v) < .05 ? "" : (k === 1 ? v > 0 : v < 0) ? "positive" : "negative";
+const number = (v, k) => v === null ? "–" : fmt(v * scales[k], k === 1 ? 0 : k === 11 ? 1 : 2);
+const total = (values) => values.reduce((a, b) => a + b, 0);
+const active = (a, b) => a === b ? "true" : "false";
+const range = (values) =>
+  Math.min(...values) === Math.max(...values)
+    ? fmt(values[0])
+    : fmt(Math.min(...values)) + "–" + fmt(Math.max(...values));
+const result = (x) => x.runs[0].result === x.runs[1].result ? tone[x.runs[0].result] : "mixed";
+const group = (x) =>
+  x.layout === "loops"
+    ? "Event loops"
+    : x.panel === "actual32" && !x.stock.endsWith("32")
+    ? "Defaults"
+    : "Pool";
+const offer = (x) => x.demand ? fmt(x.demand / 1000) + "k/s" : "Uncapped";
+const box = (x) =>
+  x.panel === "actual32" && group(x) === "Defaults"
+    ? "32 vs 128 threads"
+    : x.workers + (x.workers === 1 ? " worker" : " workers");
+const describe = (x) => {
+  if (x.endpoint === "proxy") return x.lanes + " clients · " + x.key + " key";
+  if (x.endpoint === "client") {
+    return (x.generator === "oha" ? "oha build" : "Hyper") + " · " + group(x).toLowerCase();
+  }
+  if (x.demand || x.study === "Basket load") return "oha · " + offer(x);
+  return x.generator + " · " + (x.server + x.load + x.third > 32 ? "shared CPUs" : "separate CPUs");
+};
+const titles = (x) =>
+  x.study + " · " +
+  (group(x) === "Defaults"
+    ? "defaults"
+    : x.workers + (x.layout === "loops"
+      ? (x.workers === 1 ? " loop" : " loops")
+      : (x.workers === 1 ? " worker" : " workers")));
+const option = (val, txt, sel) =>
+  `<option value="${esc(val)}" ${sel ? "selected" : ""}>${esc(txt)}</option>`;
+function uid(x) {
+  return [x.host, x.route, x.runs[0].seed, x.panel, x.stock, x.workers, x.lanes, x.key, x.demand].filter(
+    Boolean,
+  ).join("-");
+}
+const configs = new Map(items.map((x) => [uid(x), x]));
+if (configs.size !== items.length) throw Error("Duplicate setting");
+const home = items.find((x) => x.study === "Server widths" && x.route === "fork" && x.workers === 16);
+let current = configs.get(location.hash.slice(1)) || home;
+let metric = 0;
+const layouts = [
+  "Server widths",
+  "Transfer widths",
+  "Client builds",
+  "Long echo",
+  "Basket load",
+  "Proxy widths",
+  "Upstream keys",
+  "Server placement",
+  "Initial",
+];
+const sorted = (a, b) =>
+  layouts.indexOf(a.study) - layouts.indexOf(b.study) || a.demand - b.demand || b.workers - a.workers ||
+  b.lanes - a.lanes || b.layout.localeCompare(a.layout) || a.panel.localeCompare(b.panel);
+function choose(host, route, endpoint) {
+  const matching = items.filter((x) => x.host === host && x.route === route).sort(sorted);
+  const subset = matching.filter((x) => x.endpoint === endpoint);
+  const pool = subset.length
+    ? subset
+    : matching.some((x) => x.endpoint === "server")
+    ? matching.filter((x) => x.endpoint === "server")
+    : matching;
+  const first =
+    pool.find((x) =>
+      x.study === current.study && x.workers === current.workers && x.panel === current.panel &&
+      x.layout === current.layout && x.lanes === current.lanes && x.key === current.key &&
+      x.stock === current.stock && x.demand === current.demand
+    ) ||
+    pool.find((x) =>
+      x.study === current.study && x.workers === current.workers && x.layout === current.layout
+    ) ||
+    pool[0];
+  select(first);
+}
+function select(x) {
+  current = x;
+  if (location.hash !== "#" + uid(x)) location.hash = uid(x);
+  draw();
+}
+function filters(x) {
+  const sequence = items.filter((y) => x.host === y.host && x.route === y.route);
+  const visible = sequence.filter((y) => x.endpoint === y.endpoint).sort(sorted);
+  el("intro").textContent = machine[x.host] + " · " + fmt(items.length * 32) +
+    " launches across all machines";
+  for (const btn of el("hosts").children) {
+    btn.setAttribute("aria-pressed", active(btn.dataset.id, x.host));
+  }
+  el("route").innerHTML = Object.entries(routes).map(([k, v]) => option(k, v, k === x.route)).join("");
+  el("endpoint").innerHTML = Object.entries(endpoints).filter(([k]) =>
+    sequence.some((y) => y.endpoint === k)
+  ).map(([k, v]) => option(k, v, k === x.endpoint)).join("");
+  el("setup").innerHTML = visible.map((y) => option(uid(y), titles(y) + " · " + describe(y), x === y))
+    .join("");
+  el("count").textContent = visible.length +
+    (visible.length === 1 ? " configuration" : " configurations");
+  const list = el("list");
+  if (!list.querySelector('[data-key="' + uid(x) + '"]')) {
+    list.innerHTML = visible.map((y) =>
+      `<button type="button" class="step" data-key="${uid(y)}">
+   <span><strong>${titles(y)}</strong><small>${describe(y)}</small></span>
+   <i class="dot ${result(y)}" role="img" aria-label="${status[result(y)]}"></i></button>`
+    ).join("");
+    list.scrollTop = 0;
+  }
+  for (const btn of list.children) {
+    const selected = btn.dataset.key === uid(x);
+    btn.setAttribute("aria-pressed", selected);
+    if (selected && list.offsetHeight) {
+      let delta = btn.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      if (delta < 0 || delta + btn.offsetHeight > list.clientHeight) list.scrollTop += delta - 25;
+    }
+  }
+}
+function heading(x) {
+  const role = x.endpoint === "proxy" ? "proxy" : "server";
+  const full = x.endpoint === "client"
+    ? "The " + x.generator + " client runs on each runtime. The server uses Tokio."
+    : x.endpoint === "proxy"
+    ? "The proxy uses a " + x.key + " upstream key."
+    : x.generator === "oha"
+    ? "The released oha client drives both servers."
+    : "The Hyper client checks every reply on Tokio.";
+  const caps = `${x.server} ${role} / ${x.load} load${
+    x.third ? " / " + x.third + (x.endpoint === "proxy" ? " origin" : " price") : ""
+  }`;
+  const overlap = x.endpoint === "proxy"
+    ? (x.workers === 32 || x.server === 32)
+    : (x.server + x.load + x.third > 32);
+  const warn = group(x) === "Defaults"
+    ? "Default builds use 32 Tokio workers and 128 Unslow workers, including 96 reserves. Each has the same CPU allowance."
+    : x.layout === "loops"
+    ? "Both configurations run a separate current-thread runtime on each worker."
+    : "";
+  el("title").innerHTML = `
+  <div class="spread"><div><div class="eyebrow">${hosts[x.host]} &nbsp;/&nbsp; ${
+    endpoints[x.endpoint]
+  } &nbsp;/&nbsp; ${x.study}</div>
+  <h2>${routes[x.route]} · ${box(x)}</h2></div><span class="chip ${result(x)}">${
+    status[result(x)]
+  }</span></div>
+  <p>${notes[x.route]} ${full}</p>${warn ? '<p class="warning">' + warn + "</p>" : ""}
+  <div class="facts"><span><b>${fmt(x.jobs)}</b> replies per launch</span><span><b>${
+    fmt(x.lanes)
+  }</b> clients</span><span><b>${offer(x)}</b></span><span>${caps} vCPUs · ${
+    overlap ? "overlap" : "disjoint"
+  }</span></div>`;
+  el("id").textContent = `${x.folder} / ${x.panel} · ${x.stock} vs ${x.unslow} · ${
+    fmt(x.jobs * 32)
+  } measured replies`;
+  el("source").href = "https://github.com/pwrdrvr/unslow/tree/main/experiments/http/wide/results/" +
+    x.folder;
+}
+function seedPanel(r, i, x) {
+  const body = r.changes.map((v, k) =>
+    `<tr><td>${names[k]}${units[k] ? " (" + units[k] + ")" : ""}</td>
+ <td>${number(r.med[0][k], k)}</td><td>${number(r.med[1][k], k)}</td><td class="${cls(v, k)}">${
+      sign(v)
+    }</td></tr>`
+  ).join("");
+  const txt = x.demand
+    ? `${
+      r.blocks.filter((pair) => pair.every((t) => t[1] >= .98 * x.demand)).length
+    }/8 pairs reached ≥98% of target in both arms`
+    : `${r.blockWins}/8 pairs pass · ${r.stable}/8 omissions pass`;
+  return `<section>
+ <div class="spread"><h3>Order ${i ? "B" : "A"} <span>${r.seed}</span></h3><span class="chip ${
+    tone[r.result]
+  }">${singular[r.result]}</span></div>
+ <table class="metrics"><thead><tr><th>Median</th><th>Tokio</th><th>Unslow</th><th>Change</th></tr></thead><tbody>${body}</tbody></table>
+ <div class="score"><span>${txt}</span></div></section>`;
+}
+
+function chart(x) {
+  for (const b of el("metrics").children) {
+    b.setAttribute("aria-pressed", active(Number(b.dataset.metric), metric));
+  }
+  const vals = x.runs.flatMap((r) => r.blockChanges.map((b) => b[metric]));
+  const bound = Math.max(1, ...vals.map(Math.abs)),
+    w = Math.max(238, el("plot").clientWidth),
+    h = 151,
+    gutter = w < 490 ? 28 : 52,
+    gap = w < 490 ? 12 : 22;
+  const dx = (w - 2 * gutter - gap) / 16, scale = 46 / bound, mid = 63;
+  const base = (i, k) => gutter + dx * (i * 8 + k + .5) + i * gap;
+  let desc = vals.map((v, i) => (i < 8 ? "A" : "B") + (i % 8 + 1) + " " + sign(v)).join(", ");
+  let svg = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${
+    names[metric]
+  } changes by block. ${desc}">
+ <line x1="0" x2="${w}" y1="${mid}" y2="${mid}" stroke="#a0b3b0"/>
+ <line x1="${w / 2}" x2="${w / 2}" y1="8" y2="111" stroke="#d9e1df" stroke-dasharray="4 4"/>
+ <text x="0" y="${mid - 6}" style="font-size:11px">0%</text>`;
+  vals.forEach((v, i) => {
+    const pos = base(i > 7 ? 1 : 0, i % 8), y = mid - v * scale;
+    const color = x.demand && metric === 1
+      ? "#657976"
+      : cls(v, metric) === "positive"
+      ? "#128073"
+      : cls(v, metric) === "negative"
+      ? "#c86239"
+      : "#758684";
+    svg += `<g><title>Order ${i < 8 ? "A" : "B"}, block ${i % 8 + 1} · ${sign(v)}</title>
+   <line x1="${pos}" x2="${pos}" y1="${mid}" y2="${y}" stroke="${color}" stroke-width="${
+      Math.min(dx * .51, 18)
+    }" />
+   ${
+      w > 820 && bound < 1000
+        ? `<text x="${pos}" y="${y + (v > 0 ? -5 : 12)}" text-anchor="middle" style="font-size:10px">${
+          sign(v)
+        }</text>`
+        : ""
+    }</g>`;
+  });
+  x.runs.forEach((r, i) => {
+    const list = vals.slice(8 * i, 8 * i + 8);
+    svg += `<text x="${base(i, 3.5)}" y="143" text-anchor="middle" style="font-size:${
+      w < 465 ? 10.5 : 12
+    }px">${i ? "B" : "A"} · ${sign(Math.min(...list))} to ${sign(Math.max(...list))}</text>`;
+  });
+  el("plot").innerHTML = svg + "</svg>";
+  const favored = vals.filter((v) => metric === 1 ? v > 0 : v < 0).length;
+  el("plotnote").textContent =
+    (x.demand && metric === 1
+      ? "The client capped demand."
+      : names[metric] + " " + (metric === 1 ? "increased" : "decreased") + " in " + favored +
+        " of 16 pairs.") +
+    " Each bar shows the change from Tokio to Unslow. Above zero means an increase.";
+}
+function connections(x) {
+  const leg = x.endpoint === "proxy" ? "origin" : "web";
+  const records = x.runs.flatMap((r) => r.blocks).flat();
+  const col = (k, s) =>
+    records.filter((_, i) => s === undefined || s === i % 2).map((t) => t[fields.indexOf(k)]).filter(
+      (v) => v !== null
+    );
+  let headline = leg === "origin"
+    ? "Origin sockets per launch · Tokio " + range(col("accepted", 0)) + " / Unslow " +
+      range(col("accepted", 1))
+    : "HTTP/1.1 · " + range(col("accepted")) + " accepted sockets per launch";
+  const info = [];
+  if (leg === "web") info.push("All 32 launches matched the requested connection count.");
+  else {
+    info.push(x.lanes + " persistent downstream connections per launch.");
+    if (col("opens").length === 32) {
+      info.push(
+        "New upstream opens after warmup totaled " + fmt(total(col("opens", 0))) + " on Tokio and " +
+          fmt(total(col("opens", 1))) + " on Unslow.",
+      );
+    }
+  }
+  if (col("min_calls").length === 32) {
+    info.push(
+      "Each " + leg + " socket handled " + range([...col("min_calls"), ...col("max_calls")]) +
+        " requests" + (x.warm ? " including warmup." : "."),
+    );
+    if (total(col("one"))) info.push(fmt(total(col("one"))) + " handled at most one request.");
+  } else info.push("Only total accepts were recorded on this build.");
+  if (col("price_sockets").length) {
+    info.push("The price process accepted " + range(col("price_sockets")) + " connections per launch.");
+  }
+  el("connections").innerHTML = `<div class="lead">${headline}</div><p class="muted">${
+    info.join(" ")
+  }</p>`;
+}
+function breakdown(x) {
+  const rows = names.map((k, i) => {
+    if (x.runs[0].med[0][i] === null) return "";
+    const label = x.endpoint === "proxy" ? k.replace("Price", "Origin").replace("Server", "Proxy") : k;
+    return `<tr><td>${label}${units[i] ? " (" + units[i] + ")" : ""}</td>${
+      x.runs.flatMap((r) => r.med.map((m) => "<td>" + number(m[i], i) + "</td>")).join("")
+    }</tr>`;
+  }).join("");
+  el("breakdown").innerHTML =
+    `<div class="scroll"><table><thead><tr><th>Process medians</th><th>A · Tokio</th><th>A · Unslow</th><th>B · Tokio</th><th>B · Unslow</th></tr></thead><tbody>${rows}</tbody></table></div>
+ <p class="note">All CPU figures are per reply. User time, system time and switches cover all measured processes. Each row uses its own median, so components may not sum to the total.</p>`;
+  const steals = total(x.runs.flatMap((r) => r.blocks).flat().map((t) => t[fields.indexOf("steal")]));
+  el("method").innerHTML = `<p><b>Comparison.</b> The runtime changes in the ${
+    endpoints[x.endpoint].toLowerCase()
+  } only. Each seed covers eight randomized, position-balanced blocks on the same machine. The two launches of a pair came from the same block. The machine recorded ${
+    fmt(steals)
+  } guest steal ticks across the displayed launches. All are retained.</p>
+ <p><b>What is timed.</b> The rate uses the client's request window. CPU includes both peers and any additional service. The tails are medians of per-process percentiles. Each process also handled ${
+    fmt(x.warm)
+  } warmup requests. ${
+    x.demand ? "The release client used a fixed offered rate with corrected latency." : ""
+  }</p>
+ <p><b>Scoring.</b> The change is Unslow’s median divided by Tokio’s median, minus one. A win requires at least 5% less combined CPU per reply and 5% more throughput, with p99 up at most 5% and p99.9 up at most 10%. A loss means the CPU cost rose more than 5%, throughput fell more than 5%, or a tail exceeded its limit. The rest are marked other. Paced traffic is unscored. Mixed means the two seeds disagree.</p>
+ <p>Pair counts apply those limits to individual blocks. The omission check removes each block in turn and scores the remaining seven. This is a sensitivity check. The order repeats do not capture differences between machines of the same model.</p>
+ <p><b>Scope.</b> The page covers all measured HTTP launches in the 32-vCPU archive, with each process shown once. For cross-width comparisons, see the <a href="https://github.com/pwrdrvr/unslow/blob/main/experiments/http/wide/FOLLOWUP.md" target="_blank" rel="noopener">pool-selection study</a>. All traffic used local, unencrypted HTTP/1.1 keep-alive.</p>`;
+}
+function widths(x) {
+  const view = el("widths");
+  if (!["Server widths", "Transfer widths", "Proxy widths"].includes(x.study)) {
+    const order = items.filter((y) =>
+      y.folder === x.folder && y.study === x.study && y.demand === x.demand && y.panel === x.panel &&
+      y.jobs === x.jobs && y.lanes === x.lanes &&
+      (y.route === x.route ||
+        (["fork", "quote"].includes(y.route) && ["fork", "quote"].includes(x.route) &&
+          x.study !== "Client builds"))
+    );
+    if (order.length < 2) {
+      view.innerHTML = "";
+      return;
+    }
+    const comparingKey = x.study === "Upstream keys";
+    const label = (y) =>
+      comparingKey
+        ? y.key
+        : (y.route === "fork" ? "8 tasks · " : y.route === "quote" ? "Inline · " : "") +
+          (y.panel === "actual32"
+            ? (y.stock === "T" ? "Default" : "32 each")
+            : (y.layout === "loops" ? "Event loops" : "Pool"));
+    const values = (y, k) => y.runs.flatMap((r) => r.med.map((m) => m[k]));
+    const th =
+      "<tr><th>Configuration</th><th>A · Tokio</th><th>A · Unslow</th><th>B · Tokio</th><th>B · Unslow</th></tr>";
+    const line = (y, k) =>
+      `<tr class="${x === y ? "chosen" : ""}"><td>${
+        x === y ? label(y) : '<button data-key="' + uid(y) + '">' + label(y) + "</button>"
+      }</td>
+   ${values(y, k).map((v) => "<td>" + number(v, k) + "</td>").join("")}</tr>`;
+    view.innerHTML =
+      `<h3>Other configurations in this study</h3><p class="note">Choose a row to see individual pairs and latency. Each column keeps its own randomized order and runtime.</p>
+   <div class="scroll"><table><thead>${th}</thead>${
+        [0, 1].map((k) =>
+          '<tbody><tr><td colspan="5" class="lead">' +
+          (k ? "Replies per second" : "Combined CPU in µs per reply") + "</td></tr>" +
+          order.sort(sorted).map((y) => line(y, k)).join("") + "</tbody>"
+        ).join("")
+      }</table></div>`;
+    return;
+  }
+  const rows = items.filter((y) =>
+    y.host === x.host && x.study === y.study && x.panel === y.panel && x.key === y.key &&
+    x.route === y.route
+  ).sort((a, b) => a.workers - b.workers);
+  const index = x.demand ? 0 : 1;
+  const column = (y) => y.runs.flatMap((r) => r.med.map((m) => m[index]));
+  const best = column(x).map((_, i) =>
+    (x.demand ? Math.min : Math.max)(...rows.map((r) => column(r)[i]))
+  );
+  const unit = x.demand ? "Combined CPU in µs per reply" : "Replies per second";
+  const line = (y) =>
+    `<tr class="${x === y ? "chosen" : ""}"><td>${
+      y === x ? y.workers : '<button data-key="' + uid(y) + '">' + y.workers + "</button>"
+    }</td>
+ ${
+      column(y).map((v, i) => `<td class="${best[i] === v ? "best" : ""}">${number(v, index)}</td>`)
+        .join("")
+    }</tr>`;
+  view.innerHTML =
+    `<h3>${unit} by pool size</h3><div class="scroll"><table><thead><tr><th>Workers</th><th>A · Tokio</th><th>A · Unslow</th><th>B · Tokio</th><th>B · Unslow</th></tr></thead><tbody>${
+      rows.map(line).join("")
+    }</tbody></table></div>
+ <p class="note">The ${
+      x.demand ? "lowest CPU cost" : "highest rate"
+    } in each column is bold. Choose a worker count to inspect that matched pair. CPU allowances stay fixed.</p>`;
+}
+function crossHost(x) {
+  const same = items.filter((y) =>
+    x.study === y.study && x.panel === y.panel && x.layout === y.layout && x.stock === y.stock &&
+    x.route === y.route && x.demand === y.demand && x.lanes === y.lanes && x.key === y.key &&
+    x.workers === y.workers
+  );
+  el("multihost").hidden = same.length < 2;
+  if (same.length < 2) {
+    el("machines").innerHTML = "";
+    return;
+  }
+  const line = (y) =>
+    y.runs.map((r, i) => {
+      let title = hosts[y.host] + (i ? " B" : " A");
+      if (y !== x) title = `<button data-key="${uid(y)}">${title}</button>`;
+      return `<tr><td>${title}</td>${
+        r.changes.map((v, k) => `<td class="${cls(v, k)}">${sign(v)}</td>`).join("")
+      }<td>${r.blockWins === null ? "Paced" : r.blockWins + "/8"}</td></tr>`;
+    }).join("");
+  el("machines").innerHTML =
+    `<p class="note">Each row compares Unslow with Tokio on one guest and one order. Choose another machine to see the individual launches.</p>
+ <div class="scroll"><table><thead><tr><th>Machine</th><th>CPU / reply</th><th>Rate</th><th>p99</th><th>p99.9</th><th>Pairs passing</th></tr></thead><tbody>${
+      same.map(line).join("")
+    }</tbody></table></div>`;
+}
+function download() {
+  const x = current;
+  const rows = [[
+    "study",
+    "host",
+    "endpoint",
+    "route",
+    "panel",
+    "layout",
+    "upstream_key",
+    "workers",
+    "clients",
+    "jobs",
+    "target_rps",
+    "warmup",
+    "seed",
+    "block",
+    "runtime",
+    "arm",
+    ...fields,
+  ]];
+  x.runs.forEach((r) =>
+    r.blocks.forEach((pair, i) =>
+      pair.forEach((t, j) =>
+        rows.push([
+          x.study,
+          x.host,
+          x.endpoint,
+          x.route,
+          x.panel,
+          x.layout,
+          x.key,
+          j && group(x) === "Defaults" ? 128 : x.workers,
+          x.lanes,
+          x.jobs,
+          x.demand,
+          x.warm,
+          r.seed,
+          i + 1,
+          j ? "Unslow" : "Tokio",
+          j ? x.unslow : x.stock,
+          ...t,
+        ])
+      )
+    )
+  );
+  const blob = new Blob([rows.map((row) => row.join(",")).join("\r\n") + "\r\n"], {
+    type: "text/csv;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url;
+  a.download = uid(x) + ".csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function draw() {
+  const x = current;
+  filters(x);
+  heading(x);
+  el("medians").innerHTML = x.runs.map((r, i) => seedPanel(r, i, x)).join("");
+  chart(x);
+  connections(x);
+  widths(x);
+  crossHost(x);
+  breakdown(x);
+}
+el("hosts").innerHTML = Object.entries(hosts).map(([k, v]) =>
+  `<button data-id="${k}" type="button">${v}</button>`
+).join("");
+el("metrics").innerHTML = ["CPU", "Replies/s", "p99", "p99.9"].map((v, i) =>
+  `<button data-metric="${i}" type="button">${v}</button>`
+).join("");
+el("metrics").onclick = (e) => {
+  if (e.target.matches("button")) {
+    metric = Number(e.target.dataset.metric);
+    chart(current);
+  }
+};
+el("hosts").onclick = (e) => {
+  if (e.target.matches("button")) choose(e.target.dataset.id, current.route, current.endpoint);
+};
+el("route").onchange = (e) => choose(current.host, e.target.value, current.endpoint);
+el("endpoint").onchange = (e) => choose(current.host, current.route, e.target.value);
+el("setup").onchange = (e) => select(configs.get(e.target.value));
+el("list").onclick = (e) => {
+  const btn = e.target.closest("button");
+  if (btn) select(configs.get(btn.dataset.key));
+};
+el("machines").onclick = el("widths").onclick = (e) => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  const next = configs.get(btn.dataset.key);
+  select(next);
+  el("title").scrollIntoView({ block: "start" });
+};
+el("csv").onclick = download;
+window.onresize = () => chart(current);
+window.onhashchange = () => {
+  const x = configs.get(location.hash.slice(1)) || home;
+  if (x !== current) {
+    current = x;
+    draw();
+  }
+};
+draw();
+</script>
+</body>
+</html>
