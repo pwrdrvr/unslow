@@ -7,7 +7,12 @@ pub use clock::LocalRuntime;
 #[cfg(feature = "tokio")]
 pub use tokio::runtime::LocalOptions;
 
-pub use crate::context::EnterGuard;
+mod options;
+pub(crate) use options::Threads;
+#[cfg(all(feature = "tokio", tokio_unstable))]
+pub use tokio::runtime::RngSeed;
+
+pub use crate::context::{EnterGuard, TryCurrentError};
 #[cfg(all(feature = "tokio", tokio_unstable))]
 pub use tokio::runtime::UnhandledPanic;
 #[cfg(feature = "tokio")]
@@ -60,6 +65,8 @@ pub fn worker_index() -> Option<usize> {
 }
 
 pub(crate) struct Config {
+    pub threads: Threads,
+    pub inbox_interval: u32,
     pub cpu_budget: usize,
     pub workers: usize,
     pub owners: usize,
@@ -90,6 +97,8 @@ struct Drivers {
 /// one owner per CPU, and three parked reserves per owner.
 #[derive(Debug, Clone)]
 pub struct Builder {
+    threads: Threads,
+    inbox_interval: u32,
     current_thread: bool,
     fifo_only: bool,
     budget: Option<usize>,
@@ -139,6 +148,8 @@ impl Builder {
     pub fn new_multi_thread() -> Self {
         Self {
             current_thread: false,
+            threads: Threads::default(),
+            inbox_interval: 16,
             fifo_only: false,
             budget: None,
             workers: None,
@@ -158,7 +169,9 @@ impl Builder {
 
     /// Request an exact number of physical worker threads. By default all
     /// are active owners unless limited by `cpu_budget` or `busy_target`.
+    #[track_caller]
     pub fn worker_threads(&mut self, n: usize) -> &mut Self {
+        assert!(n > 0, "worker_threads must be non-zero");
         self.workers = Some(n);
         self
     }
@@ -172,7 +185,9 @@ impl Builder {
     /// Set the stock driver's event interval. The owner queues have a
     /// separate fairness policy and the coordinator uses a wall-clock interval.
     #[cfg(feature = "tokio")]
+    #[track_caller]
     pub fn event_interval(&mut self, n: u32) -> &mut Self {
+        assert!(n > 0, "event_interval must be non-zero");
         self.drivers.event_interval = Some(n);
         self
     }
@@ -341,6 +356,8 @@ impl Builder {
             cpu_budget.min((workers * self.busy.unwrap_or(100)).div_ceil(100))
         };
         Ok(Config {
+            threads: self.threads.clone(),
+            inbox_interval: self.inbox_interval,
             cpu_budget,
             workers,
             owners,
@@ -358,6 +375,11 @@ impl Builder {
     /// error any workers already started are shut down.
     pub fn build(&self) -> io::Result<Runtime> {
         let config = self.config()?;
+        #[cfg(all(feature = "tokio", tokio_unstable))]
+        assert!(
+            !(self.drivers.independent && self.threads.shutdown_on_panic),
+            "shutdown on panic requires a caller-driven clock"
+        );
         #[cfg(feature = "test-util")]
         if self.drivers.paused == Some(true) {
             assert!(
@@ -391,11 +413,13 @@ impl Builder {
         };
         for worker in 0..core.config.workers {
             let handle = runtime.handle.clone();
-            let thread = thread::Builder::new()
-                .name(format!("unslow-{worker}"))
+            let thread = core
+                .config
+                .threads
+                .worker(format!("unslow-{worker}"))
                 .spawn(move || {
                     let _guard = context::guard(&handle, Scope::Worker(worker));
-                    handle.core.work(worker)
+                    handle.core.config.threads.run(|| handle.core.work(worker))
                 })?;
             runtime.threads.push(thread);
         }
@@ -508,7 +532,10 @@ impl Runtime {
             return self.shutdown_background();
         }
         let started = std::time::Instant::now();
-        self.handle.core.close();
+        {
+            let _context = context::closing(&self.handle);
+            self.handle.core.close();
+        }
         // A blocking section or nested entry can hide the worker's TLS
         // identity. A reaper would still wait on its actual thread.
         let current = thread::current().id();
@@ -548,7 +575,10 @@ impl Drop for Runtime {
     fn drop(&mut self) {
         let current = thread::current().id();
         let background = self.background || self.owns_thread(current);
-        self.handle.core.close();
+        {
+            let _context = context::closing(&self.handle);
+            self.handle.core.close();
+        }
         let helpers = self.handle.core.take_replacements();
         let background = background || helpers.iter().any(|t| t.thread().id() == current);
         #[cfg(feature = "tokio")]
@@ -622,13 +652,14 @@ impl Handle {
         }))
     }
     /// Get the current runtime handle. Panics outside a runtime context.
+    #[track_caller]
     pub fn current() -> Self {
         Self::try_current().expect("no current Unslow runtime")
     }
 
     /// Get the current handle on a worker, its driver or inside `block_on` or `enter`.
-    pub fn try_current() -> Option<Self> {
-        context::current()
+    pub fn try_current() -> Result<Self, TryCurrentError> {
+        context::try_current()
     }
 
     /// Temporarily select this runtime for [`crate::spawn`] and enter its
@@ -773,7 +804,13 @@ impl Driver {
         drivers: Drivers,
         batching: bool,
     ) -> io::Result<(Arc<Core>, Option<Self>)> {
-        if !drivers.io && !drivers.time {
+        // Full interoperability includes a real Tokio context for cooperative
+        // channel budgets and stock dependencies even with I/O and time off.
+        // The lighter tokio feature still supports owner-only pools.
+        let need_context = cfg!(feature = "full");
+        #[cfg(tokio_unstable)]
+        let need_context = need_context || config.threads.seed.is_some();
+        if !drivers.io && !drivers.time && !need_context {
             return Ok((Core::new(config, None), None));
         }
         let (ready, receive) = std::sync::mpsc::sync_channel(1);
@@ -783,6 +820,7 @@ impl Driver {
             .spawn(move || {
                 let mut builder = tokio::runtime::Builder::new_current_thread();
                 drivers.apply(&mut builder);
+                config.threads.blocking(&mut builder);
                 let gate = (drivers.io && batching && config.owners == 1)
                     .then(|| Arc::new(IoGate::default()));
                 if let Some(gate) = gate.clone() {

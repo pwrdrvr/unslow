@@ -42,7 +42,7 @@ fn only_runtime_block_on_drives_tasks() {
     assert_eq!(rt.metrics().nested_spawns, 1);
     assert_eq!(rt.metrics().coordinator_checks, 0);
     assert_eq!(rt.metrics().live, 0);
-    assert!(Handle::try_current().is_none());
+    assert!(Handle::try_current().is_err());
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn each_waiter_polls_its_own_root_and_can_inherit_the_queue() {
                     });
                 }));
                 assert_eq!(result.is_err(), panic);
-                assert!(Handle::try_current().is_none());
+                assert!(Handle::try_current().is_err());
             });
             let driver = starting.recv_timeout(LIMIT).unwrap();
             let (events, next) = mpsc::channel();
@@ -203,7 +203,7 @@ fn panics_restore_context_and_leave_queued_work_runnable() {
         })))
         .is_err()
     );
-    assert!(Handle::try_current().is_none());
+    assert!(Handle::try_current().is_err());
     assert_eq!(rt.block_on(task).unwrap(), 7);
     let failed = rt.spawn(async { Handle::current().block_on(async {}) });
     assert!(rt.block_on(failed).unwrap_err().is_panic());

@@ -413,7 +413,7 @@ impl<T> Completion<T> {
                 // SAFETY: acquired the published waiter before detach or repoll.
                 let waiter = unsafe { (*self.waiter.get()).take() };
                 if let Some(waker) = waiter {
-                    isolate(|| waker.wake());
+                    signal(waker);
                 }
             }
             OPEN => {}
@@ -532,12 +532,20 @@ where
 
 // User-supplied wake/drop callbacks must not terminate an executor thread.
 // Even a panic payload's destructor is user code.
-fn isolate(f: impl FnOnce()) {
+pub(crate) fn isolate(f: impl FnOnce()) {
     if let Err(payload) = catch_unwind(AssertUnwindSafe(f))
         && let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload)))
     {
         std::mem::forget(second);
     }
+}
+
+// A consuming wake can drop the last Arc *while* its callback unwinds.
+// When both operations panic that aborts the process before catch_unwind
+// can regain control. Keep the waker alive until the first unwind is over.
+fn signal(waker: Waker) {
+    isolate(|| waker.wake_by_ref());
+    isolate(|| drop(waker));
 }
 
 // A task that panics must run its destructors during the original unwind.
@@ -580,6 +588,10 @@ where
         }
         self.home.retire(self.key.load(Relaxed));
         self.state.store(DONE, Release);
+        #[cfg(all(feature = "tokio", tokio_unstable))]
+        if matches!(&result, Err(e) if e.is_panic()) {
+            self.home.task_panicked();
+        }
         self.completion.complete(result);
     }
 

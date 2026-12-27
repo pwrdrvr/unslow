@@ -20,13 +20,16 @@ struct Signal {
 
 impl Wake for Signal {
     fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+    fn wake_by_ref(self: &Arc<Self>) {
         let waiter = {
             let mut completions = lock(&self.completions);
             completions.ready.push_back(self.index);
             completions.waiter.take()
         };
         if let Some(waiter) = waiter {
-            isolate(|| waiter.wake());
+            super::signal(waiter);
         }
     }
 }

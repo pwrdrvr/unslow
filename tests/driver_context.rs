@@ -55,7 +55,7 @@ fn stock_connection_task_can_submit_application_work_to_the_owner() {
     assert_ne!(driver, caller);
     assert_eq!(rt.metrics().spawns, 3);
     assert_eq!(rt.metrics().nested_spawns, 1);
-    assert!(Handle::try_current().is_none());
+    assert!(Handle::try_current().is_err());
 }
 
 #[test]

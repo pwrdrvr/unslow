@@ -103,6 +103,8 @@ mod tests {
     fn only_matching_driver_wakes_over_the_limit_can_request_one_wait_per_turn() {
         let core = Core::new(
             Config {
+                threads: Default::default(),
+                inbox_interval: 16,
                 workers: 1,
                 owners: 1,
                 cpu_budget: 1,

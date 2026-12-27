@@ -45,7 +45,7 @@ fn long_lived_synchronous_entry_keeps_independent_roots_distributed() {
 fn synchronous_entry_routes_spawn_and_restores_after_unwind() {
     let outer = pool(1);
     let inner = pool(2);
-    assert!(Handle::try_current().is_none());
+    assert!(Handle::try_current().is_err());
     #[cfg(feature = "tokio")]
     assert!(::tokio::runtime::Handle::try_current().is_err());
 
@@ -71,7 +71,7 @@ fn synchronous_entry_routes_spawn_and_restores_after_unwind() {
         assert_eq!(::tokio::runtime::Handle::current().id(), original);
         tokio::spawn(async { (current_workers(), worker_id()) })
     };
-    assert!(Handle::try_current().is_none());
+    assert!(Handle::try_current().is_err());
     #[cfg(feature = "tokio")]
     assert!(::tokio::runtime::Handle::try_current().is_err());
     assert_eq!(outer.block_on(job).unwrap(), (1, Some(0)));

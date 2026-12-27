@@ -6,6 +6,8 @@ use std::sync::Arc;
 // The test represents the producer's first poll on lane zero.
 fn pool(owners: usize) -> Arc<Core> {
     let config = Config {
+        threads: Default::default(),
+        inbox_interval: 16,
         workers: owners,
         owners,
         cpu_budget: owners,

@@ -33,6 +33,7 @@ impl Builder {
         // Give a woken root and the reactor a turn between child polls.
         builder.event_interval(1);
         self.drivers.apply(&mut builder);
+        self.threads.caller(&mut builder);
         #[cfg(feature = "test-util")]
         builder.start_paused(self.drivers.paused.unwrap_or(false));
         builder
@@ -111,6 +112,10 @@ async fn drive<F: Future>(
         biased;
         _ = stopped.changed() => {
             handle.core.close();
+            #[cfg(tokio_unstable)]
+            if handle.core.config.threads.shutdown_on_panic {
+                panic!("a spawned task panicked and the runtime is configured to shut down on unhandled panic");
+            }
             panic!("Unslow caller scheduler stopped");
         },
         output = future => output,

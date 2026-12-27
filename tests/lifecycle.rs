@@ -216,3 +216,52 @@ fn a_superseded_worker_can_wake_the_now_idle_reserve() {
     wait_until(|| root.is_finished());
     assert_eq!(block_on(root).unwrap(), reserve);
 }
+
+#[test]
+fn join_signals_isolate_a_panicking_wake_followed_by_a_panicking_drop() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Both(Arc<AtomicUsize>);
+    impl Wake for Both {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            panic!("wake failed");
+        }
+    }
+    impl Drop for Both {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            panic!("last waker dropped");
+        }
+    }
+    let rt = unslow::Builder::new_current_thread().build().unwrap();
+    for set in [false, true] {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let w = Waker::from(Arc::new(Both(steps.clone())));
+        if set {
+            let mut jobs = JoinSet::new();
+            jobs.spawn_on(async { 1 }, rt.handle());
+            assert!(
+                jobs.poll_join_next(&mut Context::from_waker(&w))
+                    .is_pending()
+            );
+            drop(w);
+            rt.block_on(unslow::yield_now());
+            assert_eq!(rt.block_on(jobs.join_next()).unwrap().unwrap(), 1);
+        } else {
+            let mut job = rt.spawn(async { 2 });
+            assert!(
+                Pin::new(&mut job)
+                    .poll(&mut Context::from_waker(&w))
+                    .is_pending()
+            );
+            drop(w);
+            rt.block_on(unslow::yield_now());
+            assert_eq!(rt.block_on(job).unwrap(), 2);
+        }
+        assert_eq!(steps.load(Ordering::SeqCst), 2);
+        assert_eq!(rt.block_on(rt.spawn(async { 3 })).unwrap(), 3);
+    }
+}

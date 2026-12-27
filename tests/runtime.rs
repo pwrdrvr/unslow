@@ -48,10 +48,10 @@ fn capacity_is_independent_of_physical_threads() {
         assert_eq!(m.owners, expected);
     }
     assert!(
-        Builder::new_multi_thread()
-            .worker_threads(0)
-            .build()
-            .is_err()
+        std::panic::catch_unwind(|| {
+            Builder::new_multi_thread().worker_threads(0);
+        })
+        .is_err()
     );
     assert!(
         Builder::new_multi_thread()
@@ -316,7 +316,7 @@ fn panicking_root_restores_context_and_nested_block_on_is_rejected() {
         }))
         .is_err()
     );
-    assert!(Handle::try_current().is_none());
+    assert!(Handle::try_current().is_err());
     let nested = rt.spawn(async { Handle::current().block_on(async {}) });
     assert!(block_on(nested).unwrap_err().is_panic());
     let text = String::from("borrowed");

@@ -51,7 +51,7 @@ impl Lane {
         // Match the pool's bounded admission of concurrent submissions.
         if q.depth() == 0 {
             self.receive(q, true);
-        } else if (q.streak >= 3 || q.stats.polls & 15 == 0) && self.pending.load(Acquire) {
+        } else if self.inbox_due(q) {
             self.receive(q, false);
         }
         let ready = q.pop();
@@ -118,6 +118,14 @@ pub(crate) fn clock_turn(core: &Weak<super::Core>, cx: &mut Context<'_>) -> Poll
         let _worker = context::guard(&handle, Scope::Worker(0));
         ready.task.run(0)
     };
+    #[cfg(tokio_unstable)]
+    if handle.core.stopping.load(Acquire) {
+        // Returning drops the watch sender and releases all waiting roots.
+        if let Some(job) = yielded {
+            job.close();
+        }
+        return Poll::Ready(());
+    }
     lock(&lane.queue).finish_turn(yielded);
     // Give Tokio a runnable task until we observe an empty lane. The
     // first empty turn parks without another wake or a polling timer.
@@ -141,6 +149,7 @@ pub(crate) fn block_on<F: Future>(handle: &Handle, future: F) -> F::Output {
     let mut driver = None;
     let mut child_turn = false;
     handle.core.drive(|| {
+        let mut before_wait = true;
         let mut q = lock(&lane.queue);
         loop {
             if !q.caller_driving {
@@ -173,6 +182,16 @@ pub(crate) fn block_on<F: Future>(handle: &Handle, future: F) -> F::Output {
             // The driver may have exited while this caller was polling its
             // root. In that case compete for ownership again instead of sleeping.
             if q.caller_driving && !root.ready.load(Acquire) {
+                if driver.is_some()
+                    && before_wait
+                    && let Some(park) = &handle.core.config.threads.park
+                {
+                    drop(q);
+                    park();
+                    q = lock(&lane.queue);
+                    before_wait = false;
+                    continue;
+                }
                 q.stats.parks += 1;
                 if driver.is_some() {
                     q.workers[0].park();
@@ -180,6 +199,12 @@ pub(crate) fn block_on<F: Future>(handle: &Handle, future: F) -> F::Output {
                 q = lane.signals[0].wait(q).unwrap_or_else(|e| e.into_inner());
                 if driver.is_some() {
                     q.workers[0].wake();
+                    before_wait = true;
+                    if let Some(wake) = &handle.core.config.threads.unpark {
+                        drop(q);
+                        wake();
+                        q = lock(&lane.queue);
+                    }
                 }
             }
         }

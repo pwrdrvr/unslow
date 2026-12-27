@@ -5,9 +5,9 @@ use std::fmt;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::pin;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 
@@ -27,7 +27,7 @@ struct Current {
 enum Physical {
     External,
     Root,
-    Caller,
+    Caller(Arc<Core>),
     Worker(Arc<Core>, usize),
     Helper(Arc<Core>, usize),
     #[cfg(feature = "tokio")]
@@ -94,17 +94,63 @@ pub fn worker_id() -> Option<usize> {
 }
 
 pub(crate) fn caller_index() -> Option<usize> {
-    let handle = inspect(|c| matches!(c.physical, Physical::Caller).then(|| c.handle.clone()))??;
-    if handle.core.config.workers != 0 {
-        return None;
-    }
-    #[cfg(feature = "tokio")]
-    if handle.core.caller_clock.get().is_some() {
-        return tokio::runtime::worker_index();
-    }
-    handle.core.active_caller().then_some(0)
+    inspect(|c| active_caller(&c.handle.core))
+        .unwrap_or(false)
+        .then_some(0)
 }
 
+pub(crate) fn active_caller(core: &Core) -> bool {
+    let matches = inspect(|c| {
+        matches!(&c.physical, Physical::Caller(home)
+        if std::ptr::eq(core, Arc::as_ptr(home)))
+    })
+    .unwrap_or(false);
+    if !matches {
+        return false;
+    }
+    #[cfg(feature = "tokio")]
+    if core.caller_clock.get().is_some() {
+        return tokio::runtime::worker_index() == Some(0);
+    }
+    core.active_caller()
+}
+
+/// No Unslow runtime can currently be entered through thread-local state.
+#[derive(Debug, Clone)]
+pub struct TryCurrentError {
+    destroyed: bool,
+}
+
+impl TryCurrentError {
+    /// There is no entered Unslow runtime.
+    pub fn is_missing_context(&self) -> bool {
+        !self.destroyed
+    }
+    /// The calling thread's runtime TLS was already destroyed.
+    pub fn is_thread_local_destroyed(&self) -> bool {
+        self.destroyed
+    }
+}
+
+impl fmt::Display for TryCurrentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.destroyed {
+            "Unslow thread-local context has been destroyed"
+        } else {
+            "no current Unslow runtime"
+        })
+    }
+}
+impl std::error::Error for TryCurrentError {}
+
+pub(crate) fn try_current() -> Result<Handle, TryCurrentError> {
+    CURRENT
+        .try_with(|slot| slot.borrow().as_ref().map(|c| c.handle.clone()))
+        .map_err(|_| TryCurrentError { destroyed: true })?
+        .ok_or(TryCurrentError { destroyed: false })
+}
+
+#[cfg(feature = "test-util")]
 pub(crate) fn current() -> Option<Handle> {
     inspect(|c| c.handle.clone())
 }
@@ -126,7 +172,7 @@ pub struct EnterGuard<'a> {
     _restore: Restore,
     #[cfg(feature = "tokio")]
     _driver: Option<tokio::runtime::EnterGuard<'a>>,
-    _thread: PhantomData<(&'a Handle, Rc<()>)>,
+    _thread: PhantomData<(&'a Handle, MutexGuard<'a, ()>)>,
 }
 
 impl fmt::Debug for EnterGuard<'_> {
@@ -138,7 +184,9 @@ impl fmt::Debug for EnterGuard<'_> {
 // The guard owns the previous contexts. Restoring them does not borrow
 // the entered runtime, which may already have been shut down.
 struct Restore {
-    previous: Option<Current>,
+    // Shared references to the guard are inert. Mutable access uses get_mut
+    // only, never locks. The suspended admission Cell cannot be shared.
+    previous: Mutex<Option<Current>>,
     depth: usize,
 }
 
@@ -149,7 +197,7 @@ impl Drop for Restore {
             if slot.as_ref().map(|c| c.depth) != Some(self.depth) {
                 return None;
             }
-            std::mem::replace(&mut *slot, self.previous.take())
+            std::mem::replace(&mut *slot, self.previous.get_mut().unwrap().take())
         });
         if matches!(removed, Ok(None)) && !thread::panicking() {
             panic!("runtime enter guards must be dropped in reverse order");
@@ -178,7 +226,7 @@ pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
             Scope::Helper(id) => Physical::Helper(handle.core.clone(), id),
             Scope::Blocking => Physical::External,
             Scope::BlockOn => Physical::Root,
-            Scope::Caller => Physical::Caller,
+            Scope::Caller => Physical::Caller(handle.core.clone()),
             #[cfg(feature = "tokio")]
             Scope::Driver => Physical::Driver,
             _ => slot
@@ -195,11 +243,27 @@ pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
         (previous, depth)
     });
     EnterGuard {
-        _restore: Restore { previous, depth },
+        _restore: Restore {
+            previous: Mutex::new(previous),
+            depth,
+        },
         #[cfg(feature = "tokio")]
         _driver: driver,
         _thread: PhantomData,
     }
+}
+
+// An owning Runtime can itself be a thread-local. Do not try to re-enter
+// runtime TLS after its destructor has run.
+pub(crate) fn closing(handle: &Handle) -> Option<EnterGuard<'_>> {
+    CURRENT.try_with(|_| ()).ok()?;
+    #[cfg(feature = "tokio")]
+    if handle.core.driver.is_some()
+        && tokio::runtime::Handle::try_current().is_err_and(|e| e.is_thread_local_destroyed())
+    {
+        return None;
+    }
+    Some(guard(handle, Scope::Synchronous))
 }
 
 #[track_caller]

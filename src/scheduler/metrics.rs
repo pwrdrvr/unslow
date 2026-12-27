@@ -134,7 +134,7 @@ impl Metrics {
                 .iter()
                 .map(|l| {
                     let q = lock(&l.queue);
-                    q.stats.spawns - q.stats.nested_spawns
+                    q.stats.spawns - q.stats.nested_spawns - q.caller_submissions
                         + q.remote_wakes
                         + lock(&l.inbox).jobs.len() as u64
                 })

@@ -36,6 +36,7 @@ pub(crate) struct Core {
 pub(crate) struct Lane {
     pub id: usize,
     stride: usize,
+    inbox_interval: u32,
     core: Weak<Core>,
     watch: Arc<Watch>,
     queue: Mutex<Queue>,
@@ -145,6 +146,7 @@ struct Queue {
     // Only current-thread runtimes can have multiple block_on callers
     // waiting on the same condition variable.
     caller_driving: bool,
+    caller_submissions: u64,
     // Only the caller-owned test clock parks a Tokio adapter here.
     #[cfg(feature = "tokio")]
     clock_waiter: Option<std::task::Waker>,
@@ -309,6 +311,15 @@ impl Watch {
 }
 
 impl Lane {
+    #[cfg(all(feature = "tokio", tokio_unstable))]
+    pub(crate) fn task_panicked(&self) {
+        if let Some(core) = self.core.upgrade()
+            && core.config.threads.shutdown_on_panic
+        {
+            core.close();
+        }
+    }
+
     fn inject<F>(
         self: &Arc<Self>,
         future: F,
@@ -341,6 +352,18 @@ impl Lane {
             }
         }
         Ok(join)
+    }
+
+    #[inline]
+    fn inbox_due(&self, q: &Queue) -> bool {
+        // Keep integer division out of the ordinary power-of-two path.
+        let interval = self.inbox_interval;
+        let due = if interval == 16 {
+            q.stats.polls & 15 == 0
+        } else {
+            q.stats.polls.is_multiple_of(u64::from(interval))
+        };
+        (q.streak >= 3 || due) && self.pending.load(Acquire)
     }
 
     fn receive(&self, q: &mut Queue, parking: bool) {
@@ -512,6 +535,7 @@ impl Lane {
             );
             self.start(&mut q);
         }
+        let mut before_wait = true;
         loop {
             if q.closed || stopping.load(Acquire) {
                 return None;
@@ -527,7 +551,7 @@ impl Lane {
                         q = lock(&self.queue);
                         continue;
                     }
-                } else if (q.streak >= 3 || q.stats.polls & 15 == 0) && self.pending.load(Acquire) {
+                } else if self.inbox_due(&q) {
                     self.receive(&mut q, false);
                 }
                 if let Some(ready) = q.pop() {
@@ -555,12 +579,27 @@ impl Lane {
                     }
                 }
             }
+            if before_wait && let Some(park) = &core.config.threads.park {
+                // Callbacks can submit, wake existing work or close a queue.
+                // Recheck the entire predicate after reacquiring the lock.
+                drop(q);
+                crate::runtime::Threads::invoke(park);
+                q = lock(&self.queue);
+                before_wait = false;
+                continue;
+            }
             q.stats.parks += 1;
             q.workers[slot].park();
             q = self.signals[slot]
                 .wait(q)
                 .unwrap_or_else(|e| e.into_inner());
             q.workers[slot].wake();
+            before_wait = true;
+            if let Some(wake) = &core.config.threads.unpark {
+                drop(q);
+                crate::runtime::Threads::invoke(wake);
+                q = lock(&self.queue);
+            }
         }
     }
 }
@@ -579,6 +618,7 @@ impl Core {
                     Arc::new(Lane {
                         id,
                         stride: config.owners,
+                        inbox_interval: config.inbox_interval,
                         core: core.clone(),
                         watch: watch.clone(),
                         completed: AtomicU64::new(0),
@@ -625,6 +665,7 @@ impl Core {
         }
         let rt = pool.get_or_insert_with(|| {
             let mut builder = tokio::runtime::Builder::new_current_thread();
+            self.config.threads.blocking(&mut builder);
             if let Some(n) = self.config.max_blocking {
                 builder.max_blocking_threads(n);
             }
@@ -638,7 +679,9 @@ impl Core {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        let Some(worker) = worker else {
+        let caller =
+            worker.is_none() && self.config.workers == 0 && crate::context::active_caller(self);
+        let Some(worker) = worker.or_else(|| caller.then_some(0)) else {
             let id = crate::context::root_owner(self, || {
                 self.next.fetch_add(1, Relaxed) % self.lanes.len()
             });
@@ -664,10 +707,14 @@ impl Core {
                 moved: None,
                 isolated_root: false,
             },
-            true,
+            !caller,
         );
         q.stats.spawns += 1;
-        q.stats.nested_spawns += 1;
+        if caller {
+            q.caller_submissions += 1;
+        } else {
+            q.stats.nested_spawns += 1;
+        }
         let driver = q.driver;
         q.workers[driver].scheduled += 1;
         lane.start(&mut q);
@@ -677,6 +724,11 @@ impl Core {
             && (depth == 1 || depth >= self.config.overload)
         {
             self.admission(&mut q, depth);
+        }
+        #[cfg(feature = "tokio")]
+        if caller && let Some(waiter) = q.clock_waiter.take() {
+            drop(q);
+            waiter.wake();
         }
         Ok(join)
     }

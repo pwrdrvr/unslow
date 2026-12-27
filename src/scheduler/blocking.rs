@@ -62,8 +62,10 @@ impl Core {
         if helpers.threads.len() == helpers.blocked {
             let handle = Handle { core: self.clone() };
             let home = lane.clone();
-            let thread = thread::Builder::new()
-                .name(format!(
+            let thread = self
+                .config
+                .threads
+                .worker(format!(
                     "unslow-replacement-{}-{}",
                     lane.id, helpers.blocked
                 ))
@@ -105,12 +107,15 @@ impl Core {
 impl Lane {
     fn assist(&self, handle: Handle) {
         let _scope = context::guard(&handle, Scope::Helper(self.id));
-        handle
-            .core
-            .drive(|| self.assist_once(&handle.core.stopping));
+        let core = &handle.core;
+        core.config
+            .threads
+            .run(|| core.drive(|| self.assist_once(core)));
     }
 
-    fn assist_once(&self, stopped: &std::sync::atomic::AtomicBool) -> Poll<()> {
+    fn assist_once(&self, core: &Core) -> Poll<()> {
+        let stopped = &core.stopping;
+        let mut before_wait = true;
         let mut q = lock(&self.queue);
         loop {
             if q.closed || stopped.load(Acquire) {
@@ -119,7 +124,7 @@ impl Lane {
             if q.needs_helper() {
                 if q.depth() == 0 {
                     self.receive(&mut q, true);
-                } else if (q.streak >= 3 || q.stats.polls & 15 == 0) && self.pending.load(Acquire) {
+                } else if self.inbox_due(&q) {
                     self.receive(&mut q, false);
                 }
                 if let Some(ready) = q.pop() {
@@ -163,8 +168,21 @@ impl Lane {
                     return Poll::Pending;
                 }
             }
+            if before_wait && let Some(park) = &core.config.threads.park {
+                drop(q);
+                crate::runtime::Threads::invoke(park);
+                q = lock(&self.queue);
+                before_wait = false;
+                continue;
+            }
             q.stats.parks += 1;
             q = self.helper_ready.wait(q).unwrap_or_else(|e| e.into_inner());
+            before_wait = true;
+            if let Some(wake) = &core.config.threads.unpark {
+                drop(q);
+                crate::runtime::Threads::invoke(wake);
+                q = lock(&self.queue);
+            }
         }
     }
 }

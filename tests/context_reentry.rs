@@ -52,7 +52,7 @@ fn a_handle_can_submit_from_an_external_thread_destructor() {
         AT_EXIT.with(|slot| {
             slot.get_or_init(|| OnExit(handle, tx));
         });
-        assert!(Handle::try_current().is_none());
+        assert!(Handle::try_current().is_err());
     })
     .join()
     .unwrap();
