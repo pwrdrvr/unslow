@@ -1,0 +1,27 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -117,0 +118 @@
++    external_wake: bool,
+@@ -224 +225,5 @@
+-        if hot && !self.fifo_only {
++        // Don't send an externally woken task to the back of a backlog
++        // merely because the required FIFO turn also woke its parent.
++        let keep =
++            !self.fifo.is_empty() && self.hot.as_ref().is_some_and(|prev| prev.external_wake);
++        if hot && !self.fifo_only && !keep {
+@@ -250,0 +256 @@
++                external_wake: false,
+@@ -505,0 +512 @@
++                    external_wake: false,
+@@ -567 +574,2 @@
+-        if crate::context::on_worker(self.core.as_ptr()) {
++        let local = crate::context::on_worker(self.core.as_ptr());
++        if local {
+@@ -578,0 +587 @@
++                external_wake: wake && !local,
+@@ -902,0 +912 @@
++                external_wake: false,
+--- a/src/scheduler/rejoin.rs
++++ b/src/scheduler/rejoin.rs
+@@ -123,0 +124 @@
++                external_wake: false,

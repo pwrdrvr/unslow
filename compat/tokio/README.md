@@ -71,6 +71,11 @@ The [cooperative budget experiment](credits/README.md) tests six Unslow
 builds. Batching worker turns cut CPU on several workloads but one
 variant added 165% to median frame latency. The changes remain experimental.
 
+The [socket readiness study](readiness/README.md) follows each wake while a
+worker submits 24 CPU jobs. Protecting the first outside wake helped a
+single reader but could delay a second one behind 1,023 siblings. A separate
+placement test moved just the one-byte read to the existing Tokio driver.
+
 ## Compiled, executed and passed
 
 | Work | Crates.io Tokio | Unslow |

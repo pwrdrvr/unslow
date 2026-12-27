@@ -54,6 +54,12 @@ helped most when a poll blocked.
 
 ## I/O, timers and waiting in submission order
 
+With [one socket read and 24 CPU jobs](../compat/tokio/readiness/README.md),
+polling the reader on the existing Tokio driver cut worker-submitted read
+p99 from 3.51 ms to 60 µs. The time for the whole wave barely changed.
+A queue experiment protected the first notification at the expense of
+the second. It remains outside the runtime.
+
 For a single cooperative I/O worker, [driving the reactor on the
 caller](../experiments/caller/README.md) reduced CPU and tail latency in
 the loopback echo test. A [synchronous-root variant](../compat/tokio/DRIVER.md)

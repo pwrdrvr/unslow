@@ -1,0 +1,83 @@
+method,instructions,lock,mem_xchg,lse,exclusive,outlined_atomics,div,clock_calls,outlined_other_refs,clock_other_refs,symbol
+Core::submit,802,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<core::future::pending::Pending<()>>
+Core::submit,888,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::echo<tokio::net::tcp::stream::TcpStream>::{closure#0}::{closure#0}>
+Core::submit,888,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::echo<tokio::net::unix::stream::UnixStream>::{closure#0}::{closure#0}>
+Core::submit,826,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::deadlines::after_cap::{closure#0}::{closure#1}::{closure#0}::{closure#0}::{closure#0}::{closure#0}>
+Core::submit,827,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::deadlines::after_cap::{closure#0}::{closure#1}::{closure#0}::{closure#0}::{closure#0}>
+Core::submit,827,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::deadlines::after_cap::{closure#0}::{closure#1}::{closure#0}::{closure#0}>
+Core::submit,827,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::deadlines::after_cap::{closure#0}::{closure#1}::{closure#0}>
+Core::submit,834,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::lanes::{closure#0}::{closure#0}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::waves::{closure#0}::{closure#1}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::actors::{closure#0}::{closure#0}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::refresh::{closure#0}::{closure#0}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::deadlines::phase_change::{closure#0}::{closure#0}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::deadlines::paced::{closure#0}::{closure#2}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::deadlines::paced::{closure#0}::{closure#1}>
+Core::submit,827,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::deadlines::after_cap::{closure#0}::{closure#0}>
+Core::submit,827,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::deadlines::after_cap::{closure#0}::{closure#1}>
+Core::submit,827,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::waves::{closure#0}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::actors::{closure#0}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::groups::{closure#0}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::sockets::{closure#0}>
+Core::submit,836,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::subtree::{closure#0}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::tighten::{closure#0}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::probe::watchdog::{closure#0}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::deadlines::phase_change::{closure#0}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::deadlines::background_ping::{closure#0}>
+Core::submit,817,9,6,0,0,0,10,0,0,0,<unslow::scheduler::Core>::submit::<scheduler_probe::deadlines::background_ping::{closure#1}>
+Runnable::run,215,9,0,0,0,0,0,0,0,0,<unslow::task::Task<core::future::pending::Pending<()>> as unslow::task::Runnable>::run
+Runnable::run,417,9,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::echo<tokio::net::tcp::stream::TcpStream>::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,417,9,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::echo<tokio::net::unix::stream::UnixStream>::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,219,9,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::deadlines::after_cap::{closure#0}::{closure#1}::{closure#0}::{closure#0}::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,604,28,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::deadlines::after_cap::{closure#0}::{closure#1}::{closure#0}::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,429,13,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::deadlines::after_cap::{closure#0}::{closure#1}::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,287,17,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::inject::{closure#0}::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,429,13,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::deadlines::after_cap::{closure#0}::{closure#1}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,336,9,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::lanes::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,932,24,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::waves::{closure#0}::{closure#1}> as unslow::task::Runnable>::run
+Runnable::run,349,14,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::actors::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,791,31,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::refresh::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,672,16,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::deadlines::phase_change::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,408,11,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::deadlines::paced::{closure#0}::{closure#2}> as unslow::task::Runnable>::run
+Runnable::run,379,9,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::deadlines::paced::{closure#0}::{closure#1}> as unslow::task::Runnable>::run
+Runnable::run,477,22,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::deadlines::after_cap::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,429,13,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::deadlines::after_cap::{closure#0}::{closure#1}> as unslow::task::Runnable>::run
+Runnable::run,261,9,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::waves::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,261,9,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::actors::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,1494,26,4,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::groups::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,261,9,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::sockets::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,425,11,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::subtree::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,521,14,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::tighten::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,748,29,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::probe::watchdog::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,1240,33,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::deadlines::phase_change::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,337,14,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::deadlines::background_ping::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,307,9,0,0,0,0,0,0,0,0,<unslow::task::Task<scheduler_probe::deadlines::background_ping::{closure#1}> as unslow::task::Runnable>::run
+Queue::repeated,179,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Queue>::repeated
+Queue::push,115,2,0,0,0,0,0,0,0,0,<unslow::scheduler::Queue>::push
+Queue::requeue,102,2,0,0,0,0,0,0,0,0,<unslow::scheduler::Queue>::requeue
+Queue::reserve,39,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Queue>::reserve
+Lane::caller_next,160,1,0,0,0,0,2,0,0,0,<unslow::scheduler::Lane>::caller_next
+Core::after_poll,234,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Core>::after_poll
+Core::distribute,466,2,4,0,0,0,4,0,0,0,<unslow::scheduler::Core>::distribute
+Core::at_watermark,129,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Core>::at_watermark
+Core::take_offered,178,2,3,0,0,0,0,0,0,0,<unslow::scheduler::Core>::take_offered
+Core::admission,51,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Core>::admission
+Core::lend,647,13,2,0,0,0,4,0,0,0,<unslow::scheduler::Core>::lend
+Queue::finish_turn,18,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Queue>::finish_turn
+Queue::dispatch_pair,108,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Queue>::dispatch_pair
+Queue::refill,58,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Queue>::refill
+Lane::task_panicked,52,3,0,0,0,0,0,0,0,0,<unslow::scheduler::Lane>::task_panicked
+Lane::push,302,3,3,0,0,0,0,0,0,0,<unslow::scheduler::Lane>::push
+Lane::start,178,1,1,0,0,0,0,0,0,0,<unslow::scheduler::Lane>::start
+Lane::retain,179,5,2,0,0,0,0,0,0,0,<unslow::scheduler::Lane>::retain
+Lane::retire,123,3,1,0,0,0,0,0,0,0,<unslow::scheduler::Lane>::retire
+Lane::enqueue,385,8,2,0,0,0,4,0,0,0,<unslow::scheduler::Lane>::enqueue
+Lane::receive,206,1,2,0,0,0,0,0,0,0,<unslow::scheduler::Lane>::receive
+Core::offer_chunk,147,1,1,0,0,0,0,0,0,0,<unslow::scheduler::Core>::offer_chunk
+Core::blocking_pool,172,2,2,0,0,0,0,0,0,0,<unslow::scheduler::Core>::blocking_pool
+Core::new,901,17,0,0,0,0,2,0,0,0,<unslow::scheduler::Core>::new
+Core::close,592,8,4,0,0,0,0,0,0,0,<unslow::scheduler::Core>::close
+Core::offer,67,0,0,0,0,0,2,0,0,0,<unslow::scheduler::Core>::offer
+Balancer::move_tasks,183,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Balancer>::move_tasks
+Balancer::arm_empty_polls,221,2,4,0,0,0,0,0,0,0,<unslow::scheduler::Balancer>::arm_empty_polls
+Balancer::send,43,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Balancer>::send
