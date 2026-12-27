@@ -16,13 +16,13 @@ CELLS = [("local", 1, 65536), ("split", 1, 16384), ("split", 1, 32768),
          ("local", 8, 200000), ("split", 8, 200000)]
 
 
-def plan():
+def plan(arms=ARMS, cells=CELLS):
     rand = random.Random(261228)
-    orders = {case: list(itertools.permutations(ARMS)) for case in CELLS}
+    orders = {case: list(itertools.permutations(arms)) for case in cells}
     for v in orders.values():
         rand.shuffle(v)
     for block in range(6):
-        for case in rand.sample(CELLS, len(CELLS)):
+        for case in rand.sample(cells, len(cells)):
             for position, key in enumerate(orders[case][block]):
                 yield block, position, key, *case
 
@@ -61,12 +61,12 @@ def validate(rows, job):
             require(row[k] == rows[0][k], "process fields")
 
 
-def run(binary, path):
+def run(binary, path, arms=ARMS, cells=CELLS):
     fingerprints = {label: sha256((binary / (label + "-peers")).read_bytes()).hexdigest()
-                    for label in ARMS}
-    require(len(set(fingerprints.values())) == len(ARMS), "identical variant binaries")
+                    for label in arms}
+    require(len(set(fingerprints.values())) == len(arms), "identical variant binaries")
     with path.open("x", newline="") as f:
-        for i, job in enumerate(plan()):
+        for i, job in enumerate(plan(arms, cells)):
             block, pos, label, case, lanes, n = job
             args = [binary / (label + "-peers"), case, str(lanes), str(n)]
             before = host_ticks()
@@ -81,13 +81,13 @@ def run(binary, path):
             f.flush()
 
 
-def report(path):
+def report(path, arms=ARMS, cells=CELLS):
     from statistics import median
     from collections import defaultdict
     records = defaultdict(list)
     with path.open() as f:
         stream = csv.DictReader(f)
-        for job in plan():
+        for job in plan(arms, cells):
             _, _, label, case, lanes, n = job
             rows = list(itertools.islice(stream, lanes))
             validate(rows, job)

@@ -1,0 +1,97 @@
+diff --git a/examples/peers.rs b/examples/peers.rs
+index 4fae7d8..690fbd8 100644
+--- a/examples/peers.rs
++++ b/examples/peers.rs
+@@ -24,8 +24,8 @@ async fn actor(
+     id: usize,
+     n: u64,
+     split: bool,
+-    synchronous: bool,
+-    yielding: bool,
++    sync_at: u64,
++    pause: Pause,
+     staged: mpsc::Sender<()>,
+     gate: mpsc::Receiver<Instant>,
+ ) -> Lane {
+@@ -46,7 +46,7 @@ async fn actor(
+             let value = requests.recv().await.unwrap();
+             assert_eq!(value, expected);
+             let reply = (value.wrapping_mul(19).wrapping_add(7), worker_id().unwrap());
+-            if synchronous {
++            if expected >= sync_at {
+                 sync_tx.send(reply).unwrap();
+             } else {
+                 tx.send(reply).await.unwrap();
+@@ -75,7 +75,7 @@ async fn actor(
+     let start = gate.recv_timeout(LIMIT).unwrap();
+     for i in 0..n {
+         let sent = Instant::now();
+-        let (value, peer) = if synchronous {
++        let (value, peer) = if i >= sync_at {
+             send.try_send(i).unwrap();
+             sync_rx.recv_timeout(LIMIT).unwrap()
+         } else {
+@@ -95,8 +95,10 @@ async fn actor(
+         result.changes[1] += usize::from(peer != result.peer[1]);
+         result.sender[1] = sender;
+         result.peer[1] = peer;
+-        if yielding {
+-            yield_now().await;
++        match pause {
++            Pause::None => (),
++            Pause::Yield => yield_now().await,
++            Pause::Timer => tokio::time::sleep(Duration::from_micros(100)).await,
+         }
+     }
+     drop(send);
+@@ -105,6 +107,13 @@ async fn actor(
+     result
+ }
+
++#[derive(Clone, Copy)]
++enum Pause {
++    None,
++    Yield,
++    Timer,
++}
++
+ fn main() {
+     let args: Vec<_> = std::env::args().skip(1).collect();
+     let [mode, width, count] = &args[..] else {
+@@ -117,11 +126,14 @@ fn main() {
+         8 => 12,
+         _ => panic!("use 1 or 8 pairs"),
+     };
+-    let (split, synchronous, yielding) = match mode.as_str() {
+-        "local" => (false, false, false),
+-        "split" => (true, false, false),
+-        "sync" => (true, true, false),
+-        "mixed" => (true, true, true),
++    let (split, synchronous, pause) = match mode.as_str() {
++        "local" => (false, false, Pause::None),
++        "split" => (true, false, Pause::None),
++        "sync" => (true, true, Pause::None),
++        "mixed" => (true, true, Pause::Yield),
++        "switch" => (true, true, Pause::None),
++        "timer" => (true, true, Pause::Timer),
++        "paced" => (true, false, Pause::Timer),
+         _ => panic!("unknown mode"),
+     };
+     assert!(!synchronous || lanes == 1);
+@@ -141,8 +153,14 @@ fn main() {
+             id,
+             n,
+             split && id + 1 == lanes,
+-            synchronous,
+-            yielding,
++            if mode == "switch" {
++                n / 2
++            } else if synchronous {
++                0
++            } else {
++                n
++            },
++            pause,
+             staged,
+             turn,
+         )));

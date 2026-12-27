@@ -1,0 +1,296 @@
+diff --git a/src/context.rs b/src/context.rs
+index ee0d808..0c6b15e 100644
+--- a/src/context.rs
++++ b/src/context.rs
+@@ -163,8 +163,16 @@ pub(crate) fn observed_handle() -> Option<Handle> {
+ pub(crate) fn local_worker(core: &Arc<Core>) -> Option<usize> {
+     inspect(|c| c.physical.worker(core)).flatten()
+ }
+
++pub(crate) fn primary_worker(core: &Arc<Core>) -> Option<usize> {
++    inspect(|c| match &c.physical {
++        Physical::Worker(home, id) if Arc::ptr_eq(home, core) => Some(*id),
++        _ => None,
++    })
++    .flatten()
++}
++
+ pub(crate) fn on_worker(core: *const Core) -> bool {
+     inspect(|c| matches!(&c.physical, Physical::Worker(home, _) | Physical::Helper(home, _) if Arc::as_ptr(home) == core))
+         .unwrap_or(false)
+ }
+diff --git a/src/runtime.rs b/src/runtime.rs
+index 35554d5..871a9e7 100644
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -778,8 +778,10 @@ pub struct Metrics {
+     /// Items moved due to queue age.
+     pub delay_moves: u64,
+     /// Items rescued from a stalled driver.
+     pub stall_moves: u64,
++    /// Wakeups that reunited a repeatedly communicating pair at its original owner.
++    pub home_wakes: u64,
+ }
+
+ impl Metrics {
+     /// Scheduler workers including reserves, or one logical worker for a
+diff --git a/src/scheduler/metrics.rs b/src/scheduler/metrics.rs
+index aecedbf..3797bd4 100644
+--- a/src/scheduler/metrics.rs
++++ b/src/scheduler/metrics.rs
+@@ -15,9 +15,9 @@ pub(super) struct Worker {
+     pub(super) scheduled: u64,
+     parks: u64,
+     wakeups: u64,
+     empty: u64,
+-    since: Option<Instant>,
++    pub(super) since: Option<Instant>,
+     busy: Duration,
+ }
+
+ impl Worker {
+diff --git a/src/scheduler/rejoin.rs b/src/scheduler/rejoin.rs
+new file mode 100644
+index 0000000..86d6c32
+--- /dev/null
++++ b/src/scheduler/rejoin.rs
+@@ -0,0 +1,119 @@
++//! Recover a peer only after reciprocal dormant wakes with intervening parks.
++use super::{Core, Job, Lane, Queue, Ready};
++use crate::{context, task};
++use std::num::NonZeroU64;
++use std::sync::Arc;
++use std::sync::atomic::Ordering::Acquire;
++use std::time::{Duration, Instant};
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++struct Pair {
++    sender: NonZeroU64,
++    peer: NonZeroU64,
++    other: usize,
++    transfer: Instant,
++}
++
++pub(super) struct Exchange {
++    pair: Pair,
++    queued: Duration,
++    replies: u8,
++    response: Option<(u64, Instant)>,
++}
++
++impl Queue {
++    // Only an earlier cross-owner wake creates this state. A self-wake,
++    // timer or cancellation does not establish reciprocal dependence.
++    pub(super) fn response(&mut self, wake: bool, target: NonZeroU64) {
++        let Some(exchange) = self.exchange.as_mut() else {
++            return;
++        };
++        if !wake || exchange.pair.sender != target || task::current() != Some(exchange.pair.peer) {
++            self.exchange = None;
++        } else if !self.active && self.workers[self.driver].since.is_none() {
++            // The owner finished its previous busy interval and parked.
++            // Its next dispatch already timestamps the start of a new one.
++            exchange.response = Some((self.stats.polls, Instant::now()));
++        }
++    }
++
++    fn repeated(&mut self, pair: Pair, delay: Duration) -> bool {
++        let mut state = self
++            .exchange
++            .take()
++            .filter(|p| p.pair == pair)
++            .unwrap_or(Exchange {
++                pair,
++                queued: Duration::ZERO,
++                replies: 0,
++                response: None,
++            });
++        if let Some((turn, issued)) = state.response.take()
++            && self.stats.polls.wrapping_sub(turn) == 1
++            && let Some(start) = self.workers[self.driver].since
++            && start > issued
++        {
++            state.queued = state.queued.saturating_add(start.duration_since(issued));
++            state.replies = state.replies.saturating_add(1);
++            if state.replies >= 8 && state.queued >= delay {
++                return true;
++            }
++        }
++        self.exchange = Some(state);
++        false
++    }
++}
++
++impl Lane {
++    pub(super) fn rejoin(&self, core: &Arc<Core>, owner: usize, task: Job) -> Result<(), Job> {
++        let Some(worker) = context::primary_worker(core) else {
++            return Err(task);
++        };
++        if worker % self.stride != self.id {
++            return Err(task);
++        }
++        let Some(sender) = task::current() else {
++            return Err(task);
++        };
++        let Ok(mut q) = self.queue.try_lock() else {
++            return Err(task);
++        };
++        let Some(transfer) = q.last_move else {
++            return Err(task);
++        };
++        let slot = worker / self.stride;
++        if q.driver != slot
++            || !q.driver_polling
++            || q.closed
++            || q.depth() >= core.config.overload.min(4).saturating_sub(1)
++            || q.needs_helper()
++            || q.helpers.as_ref().is_some_and(|h| h.polling > 0)
++            || self.pending.load(Acquire)
++        {
++            return Err(task);
++        }
++        let pair = Pair {
++            sender,
++            peer: task.id(),
++            other: owner,
++            transfer,
++        };
++        if !q.repeated(pair, core.config.delay) || q.leased(Instant::now(), core.config.cooldown) {
++            return Err(task);
++        }
++        q.push(
++            Ready {
++                task,
++                epoch: 0,
++                placed: worker as u32,
++                moved: None,
++                isolated_root: false,
++            },
++            true,
++        );
++        q.stats.home_wakes += 1;
++        q.workers[slot].scheduled += 1;
++        self.start(&mut q);
++        Ok(())
++    }
++}
+diff --git a/src/scheduler.rs b/src/scheduler.rs
+index cd87b51..2587343 100644
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -3,8 +3,9 @@ mod burst;
+ pub(crate) mod current_thread;
+ #[cfg(feature = "tokio")]
+ mod io_batch;
+ mod metrics;
++mod rejoin;
+ #[cfg(feature = "tokio")]
+ pub(crate) use io_batch::IoGate;
+
+ use crate::lock;
+@@ -166,8 +167,9 @@ struct Queue {
+     stats: Metrics,
+     workers: Box<[metrics::Worker]>,
+     remote_wakes: u64,
+     helpers: Option<Box<blocking::Helpers>>,
++    exchange: Option<rejoin::Exchange>,
+ }
+
+ impl Queue {
+     fn reserve(&self) -> Option<usize> {
+@@ -450,17 +452,20 @@ impl Lane {
+         // A single physical worker has neither a peer nor a coordinator.
+         self.stride > 1 || self.signals.len() > 1
+     }
+
+-    fn push(&self, task: Job) {
++    fn push(&self, task: Job, wake: bool) {
+         let mut q = lock(&self.queue);
+         if q.closed {
+             // Only an idle -> notified transition gets here. Idle tasks
+             // always have a home registry entry. Shutdown owns that entry
+             // and will close it in its sweep. Closing here would recurse
+             // through an arbitrarily deep chain of join waiters.
+             return;
+         }
++        if q.exchange.is_some() {
++            q.response(wake, task.id());
++        }
+         let placed = self.id + self.stride * q.driver;
+         if crate::context::on_worker(self.core.as_ptr()) {
+             let driver = q.driver;
+             q.workers[driver].scheduled += 1;
+@@ -488,13 +493,20 @@ impl Lane {
+             waiter.wake();
+         }
+     }
+
+-    pub fn enqueue(&self, owner: usize, task: Job) {
++    pub fn enqueue(&self, owner: usize, task: Job, wake: bool) {
+         if owner == self.id {
+-            self.push(task);
++            self.push(task, wake);
+         } else if let Some(core) = self.core.upgrade() {
+-            core.lanes[owner].push(task);
++            let fallback = if wake {
++                self.rejoin(&core, owner, task)
++            } else {
++                Err(task)
++            };
++            if let Err(task) = fallback {
++                core.lanes[owner].push(task, wake);
++            }
+         }
+     }
+
+     pub fn retain(&self, task: Job) -> Option<usize> {
+@@ -880,8 +892,9 @@ impl Core {
+             m.handoffs += q.stats.handoffs;
+             m.overload_moves += q.stats.overload_moves;
+             m.delay_moves += q.stats.delay_moves;
+             m.stall_moves += q.stats.stall_moves;
++            m.home_wakes += q.stats.home_wakes;
+         }
+         m
+     }
+
+diff --git a/src/task/identity.rs b/src/task/identity.rs
+index 3a3faea..203728f 100644
+--- a/src/task/identity.rs
++++ b/src/task/identity.rs
+@@ -70,10 +70,9 @@ pub(super) struct Running(Option<NonZeroU64>);
+ pub(super) fn enter(id: NonZeroU64) -> Running {
+     replace(Some(id))
+ }
+
+-#[cfg(feature = "tokio")]
+-pub(super) fn current() -> Option<NonZeroU64> {
++pub(crate) fn current() -> Option<NonZeroU64> {
+     RUNNING.get()
+ }
+
+ pub(super) fn replace(id: Option<NonZeroU64>) -> Running {
+diff --git a/src/task.rs b/src/task.rs
+index c3bb554..4f4e8f4 100644
+--- a/src/task.rs
++++ b/src/task.rs
+@@ -1,7 +1,8 @@
+ //! Spawning, joining, cancellation, and cooperative yielding.
+
+ mod identity;
++pub(crate) use identity::current;
+ pub use identity::{Id, id, try_id};
+ pub mod join_set;
+ pub use join_set::JoinSet;
+
+@@ -609,9 +610,9 @@ where
+         // Every wake participates in the release sequence, including duplicates.
+         let old = self.state.fetch_or(NOTIFIED | flags, AcqRel);
+         if old & (DONE | NOTIFIED | RUNNING) == 0 {
+             let owner = self.owner.load(Relaxed);
+-            self.home.enqueue(owner, self.clone());
++            self.home.enqueue(owner, self.clone(), flags == 0);
+         }
+     }
+
+     fn finish(&self, mut result: Result<F::Output, JoinError>) {

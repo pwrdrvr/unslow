@@ -1,0 +1,211 @@
+diff --git a/src/runtime.rs b/src/runtime.rs
+index 871a9e7..ccba93e 100644
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -779,8 +779,8 @@ pub struct Metrics {
+     pub delay_moves: u64,
+     /// Items rescued from a stalled driver.
+     pub stall_moves: u64,
+-    /// Wakeups that reunited a repeatedly communicating pair at its original owner.
+-    pub home_wakes: u64,
++    /// Of delay_moves, peers dequeued by their recurring sender's lane.
++    pub peer_moves: u64,
+ }
+
+ impl Metrics {
+diff --git a/src/scheduler/blocking.rs b/src/scheduler/blocking.rs
+index b29cf8d..f4775c2 100644
+--- a/src/scheduler/blocking.rs
++++ b/src/scheduler/blocking.rs
+@@ -1,7 +1,7 @@
+ //! Explicit blocking sections. No fallback helper participates in ordinary
+ //! balancing. A worker that enters a section keeps its current task pinned.
+
+-use super::{Core, Lane, Queue, Ready, Reason};
++use super::{Core, Lane, Queue, Ready};
+ use crate::context::{self, Scope};
+ use crate::lock;
+ use crate::runtime::Handle;
+@@ -136,11 +136,7 @@ impl Lane {
+                     q.stats.polls += 1;
+                     let slot = q.driver;
+                     q.workers[slot].polls += 1;
+-                    match ready.moved.unwrap_or(Reason::Stall) {
+-                        Reason::Stall => q.stats.stall_moves += 1,
+-                        Reason::Delay => q.stats.delay_moves += 1,
+-                        Reason::Overload => q.stats.overload_moves += 1,
+-                    }
++                    q.record_move(ready.moved);
+                     drop(q);
+                     let yielded = ready.task.run(self.id);
+                     q = lock(&self.queue);
+diff --git a/src/scheduler/metrics.rs b/src/scheduler/metrics.rs
+index 3797bd4..8a30679 100644
+--- a/src/scheduler/metrics.rs
++++ b/src/scheduler/metrics.rs
+@@ -18,6 +18,7 @@ pub(super) struct Worker {
+     empty: u64,
+     pub(super) since: Option<Instant>,
+     busy: Duration,
++    pub(super) exchange: Option<super::rejoin::Exchange>,
+ }
+
+ impl Worker {
+diff --git a/src/scheduler/rejoin.rs b/src/scheduler/rejoin.rs
+index 86d6c32..89ac2f2 100644
+--- a/src/scheduler/rejoin.rs
++++ b/src/scheduler/rejoin.rs
+@@ -1,5 +1,5 @@
+ //! Recover a peer only after reciprocal dormant wakes with intervening parks.
+-use super::{Core, Job, Lane, Queue, Ready};
++use super::{Core, Job, Lane, Queue, Ready, Reason};
+ use crate::{context, task};
+ use std::num::NonZeroU64;
+ use std::sync::Arc;
+@@ -25,12 +25,13 @@ impl Queue {
+     // Only an earlier cross-owner wake creates this state. A self-wake,
+     // timer or cancellation does not establish reciprocal dependence.
+     pub(super) fn response(&mut self, wake: bool, target: NonZeroU64) {
+-        let Some(exchange) = self.exchange.as_mut() else {
++        let worker = &mut self.workers[self.driver];
++        let Some(exchange) = worker.exchange.as_mut() else {
+             return;
+         };
+         if !wake || exchange.pair.sender != target || task::current() != Some(exchange.pair.peer) {
+-            self.exchange = None;
+-        } else if !self.active && self.workers[self.driver].since.is_none() {
++            worker.exchange = None;
++        } else if worker.since.is_none() {
+             // The owner finished its previous busy interval and parked.
+             // Its next dispatch already timestamps the start of a new one.
+             exchange.response = Some((self.stats.polls, Instant::now()));
+@@ -38,7 +39,7 @@ impl Queue {
+     }
+
+     fn repeated(&mut self, pair: Pair, delay: Duration) -> bool {
+-        let mut state = self
++        let mut state = self.workers[self.driver]
+             .exchange
+             .take()
+             .filter(|p| p.pair == pair)
+@@ -59,7 +60,7 @@ impl Queue {
+                 return true;
+             }
+         }
+-        self.exchange = Some(state);
++        self.workers[self.driver].exchange = Some(state);
+         false
+     }
+ }
+@@ -69,13 +70,15 @@ impl Lane {
+         let Some(worker) = context::primary_worker(core) else {
+             return Err(task);
+         };
+-        if worker % self.stride != self.id {
++        let here = worker % self.stride;
++        if here == owner {
+             return Err(task);
+         }
+         let Some(sender) = task::current() else {
+             return Err(task);
+         };
+-        let Ok(mut q) = self.queue.try_lock() else {
++        let lane = &core.lanes[here];
++        let Ok(mut q) = lane.queue.try_lock() else {
+             return Err(task);
+         };
+         let Some(transfer) = q.last_move else {
+@@ -88,7 +91,7 @@ impl Lane {
+             || q.depth() >= core.config.overload.min(4).saturating_sub(1)
+             || q.needs_helper()
+             || q.helpers.as_ref().is_some_and(|h| h.polling > 0)
+-            || self.pending.load(Acquire)
++            || lane.pending.load(Acquire)
+         {
+             return Err(task);
+         }
+@@ -105,15 +108,14 @@ impl Lane {
+             Ready {
+                 task,
+                 epoch: 0,
+-                placed: worker as u32,
+-                moved: None,
++                placed: owner as u32,
++                moved: Some(Reason::Peer),
+                 isolated_root: false,
+             },
+             true,
+         );
+-        q.stats.home_wakes += 1;
+         q.workers[slot].scheduled += 1;
+-        self.start(&mut q);
++        lane.start(&mut q);
+         Ok(())
+     }
+ }
+diff --git a/src/scheduler.rs b/src/scheduler.rs
+index 2587343..ad0b48f 100644
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -99,6 +99,7 @@ impl Registry {
+ enum Reason {
+     Overload,
+     Delay,
++    Peer,
+     Stall,
+ }
+
+@@ -168,10 +169,21 @@ struct Queue {
+     workers: Box<[metrics::Worker]>,
+     remote_wakes: u64,
+     helpers: Option<Box<blocking::Helpers>>,
+-    exchange: Option<rejoin::Exchange>,
+ }
+
+ impl Queue {
++    fn record_move(&mut self, reason: Option<Reason>) {
++        match reason.unwrap_or(Reason::Stall) {
++            Reason::Peer => {
++                self.stats.delay_moves += 1;
++                self.stats.peer_moves += 1;
++            }
++            Reason::Overload => self.stats.overload_moves += 1,
++            Reason::Delay => self.stats.delay_moves += 1,
++            Reason::Stall => self.stats.stall_moves += 1,
++        }
++    }
++
+     fn reserve(&self) -> Option<usize> {
+         self.superseded
+             .iter()
+@@ -462,7 +474,7 @@ impl Lane {
+             // through an arbitrarily deep chain of join waiters.
+             return;
+         }
+-        if q.exchange.is_some() {
++        if !q.active && q.workers[q.driver].exchange.is_some() {
+             q.response(wake, task.id());
+         }
+         let placed = self.id + self.stride * q.driver;
+@@ -594,11 +606,7 @@ impl Lane {
+                     q.stats.polls += 1;
+                     q.workers[slot].dispatch();
+                     if ready.placed as usize != worker {
+-                        match ready.moved.unwrap_or(Reason::Stall) {
+-                            Reason::Overload => q.stats.overload_moves += 1,
+-                            Reason::Delay => q.stats.delay_moves += 1,
+-                            Reason::Stall => q.stats.stall_moves += 1,
+-                        }
++                        q.record_move(ready.moved);
+                     } else if ready.isolated_root && ready.moved.is_none() && q.depth() == 0 {
+                         q.burst.external_turn = Some(q.stats.polls);
+                     }
+@@ -893,7 +901,7 @@ impl Core {
+             m.overload_moves += q.stats.overload_moves;
+             m.delay_moves += q.stats.delay_moves;
+             m.stall_moves += q.stats.stall_moves;
+-            m.home_wakes += q.stats.home_wakes;
++            m.peer_moves += q.stats.peer_moves;
+         }
+         m
+     }

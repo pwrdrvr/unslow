@@ -10,6 +10,10 @@ They compare two possible changes to Unslow against that revision. The
 tests deliberately force a split. Use a separate unchanged application
 to measure how often that situation occurs in practice.
 
+The [follow-up](REPLIES.md) does that and tests an unrelated timer.
+The timer defeats the park rule. Checking who woke the task and how
+long it waited worked better in the follow-up.
+
 ## Eight pairs and one late finisher
 
 Each pair makes 200,000 sequential requests with one in flight. The
