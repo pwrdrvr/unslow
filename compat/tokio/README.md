@@ -176,6 +176,18 @@ server through the chosen dependency. Axum's internal connection tasks
 still use its own Tokio dependency. This checks interoperability without
 attributing all handler work to Unslow.
 
+## Scheduler reporting tools
+
+The pinned source also includes the scheduler's Python test modules.
+On macOS with Python 3.15.2, **116 of 117** checks passed across 21
+modules. The remaining case, `test_submission_blocks.Submissions.test_work_and_width`,
+supplies 360,000 samples for 360,000 waves. The remote workload
+requires 64 samples per wave, or 23,040,000. The validator rejects
+the fixture with `ValueError: invalid or mismatched work`. We kept the
+test unchanged. The [case list](results/tooling.json) records the error.
+These checks exercise the measurement tools independently of either
+runtime. They carry no Rust compatibility or performance credit.
+
 ## How to replay
 
 The checked-in records require Python 3.11 or newer. From the repository
@@ -199,6 +211,7 @@ working file must match. Run from the Unslow root.
 u=compat/tokio
 tree=target/parity
 python3 -B "$u/stage.py" --git "$TOKIO_REPO" "$tree"
+python3 -B "$u/tooling.py" "$tree/source" --verify
 python3 -B "$u/audit.py" "$tree" target/audit --timeout 30
 (cd "$tree" && RUSTFLAGS="--cfg tokio_unstable" cargo test --locked -p parity-owner --test unslow_identity -- --test-threads=1)
 python3 -B "$u/link.py" "$tree" target/links
@@ -207,6 +220,12 @@ python3 -B "$u/applications.py" target/links target/apps.jsonl
 python3 -B "$u/report.py" --frozen target/audit/cases.jsonl target/links/links.jsonl target/smoke.jsonl target/apps.jsonl
 python3 -B "$u/fixtures.py" "$tree/source" target/fixtures
 ```
+
+The `tooling.py` command runs only hash-verified Python modules in a fresh
+temporary directory. Its `--verify` mode accepts a replay only if the
+names, statuses and final diagnostic match the saved result. The test
+runner still prints the error. Without `--verify` the command emits a
+fresh JSON record and returns nonzero for the known failure.
 
 At the recorded revision `audit.py` and `link.py` each exit 1. Review the
 saved failures, then continue with the next command. A build or inventory
