@@ -1,0 +1,2 @@
+e6a4c20abfc8d12fec42ea15cfb3bb7fb97de2fa9df5a73de6f2634421e8bd68  target/waves/bin/compare
+1b0b6765f2bb64ce311c2b5e0e461542516bf4a2b8d80363e583dc0d53447574  target/waves/bin/half

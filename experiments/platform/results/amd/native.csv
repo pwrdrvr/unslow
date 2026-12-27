@@ -1,0 +1,28 @@
+method,instructions,lock,mem_xchg,lse,exclusive,outlined_atomics,div,clock_calls,outlined_other_refs,clock_other_refs,symbol
+Runnable::run,101,4,0,0,0,0,0,0,0,0,<unslow::task::Task<compare::local::chain::{closure#0}::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,1207,21,7,0,0,0,10,0,0,0,<unslow::task::Task<compare::local::chain::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,106,4,0,0,0,0,0,0,0,0,<unslow::task::Task<compare::local::client::{closure#0}::{closure#0}> as unslow::task::Runnable>::run
+Runnable::run,386,10,0,0,0,0,0,0,0,0,<unslow::task::Task<compare::local::client::{closure#0}::{closure#1}> as unslow::task::Runnable>::run
+Runnable::run,183,9,0,0,0,0,0,0,0,0,<unslow::task::Task<compare::local::client::{closure#0}> as unslow::task::Runnable>::run
+Queue::repeated,157,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Queue>::repeated
+Queue::push,93,2,0,0,0,0,0,0,0,0,<unslow::scheduler::Queue>::push
+Lane::caller_next,148,1,0,0,0,0,2,0,0,0,<unslow::scheduler::Lane>::caller_next
+Core::after_poll,232,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Core>::after_poll
+Core::distribute,480,2,4,0,0,0,4,0,0,0,<unslow::scheduler::Core>::distribute
+Core::at_watermark,138,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Core>::at_watermark
+Core::take_offered,174,2,3,0,0,0,0,0,0,0,<unslow::scheduler::Core>::take_offered
+Core::admission,51,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Core>::admission
+Queue::finish_turn,75,2,0,0,0,0,0,0,0,0,<unslow::scheduler::Queue>::finish_turn
+Queue::refill,79,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Queue>::refill
+Lane::push,295,3,3,0,0,0,0,0,0,0,<unslow::scheduler::Lane>::push
+Lane::start,180,1,1,0,0,0,0,0,0,0,<unslow::scheduler::Lane>::start
+Lane::retain,174,5,2,0,0,0,0,0,0,0,<unslow::scheduler::Lane>::retain
+Lane::retire,130,3,1,0,0,0,0,0,0,0,<unslow::scheduler::Lane>::retire
+Lane::enqueue,382,8,2,0,0,0,4,0,0,0,<unslow::scheduler::Lane>::enqueue
+Lane::receive,230,2,2,0,0,0,0,0,0,0,<unslow::scheduler::Lane>::receive
+Core::offer_chunk,150,1,1,0,0,0,0,0,0,0,<unslow::scheduler::Core>::offer_chunk
+Core::new,708,12,0,0,0,0,2,0,0,0,<unslow::scheduler::Core>::new
+Core::close,601,8,4,0,0,0,0,0,0,0,<unslow::scheduler::Core>::close
+Core::offer,67,0,0,0,0,0,2,0,0,0,<unslow::scheduler::Core>::offer
+Balancer::move_tasks,240,1,0,0,0,0,0,0,0,0,<unslow::scheduler::Balancer>::move_tasks
+Balancer::send,43,0,0,0,0,0,0,0,0,0,<unslow::scheduler::Balancer>::send

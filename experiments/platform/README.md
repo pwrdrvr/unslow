@@ -9,7 +9,9 @@ effect of reserves and a sharp change in latency when one external
 producer went from four to eight workers. [Graviton3](ARM.md) kept
 roughly the same injection rate at both widths. It also had a clear
 eight-owner yield win for U4 over U1 on pinned cores. Results stay
-separate by processor, compiler and placement.
+separate by processor, compiler and placement. [AMD EPYC 9R14](AMD.md)
+also kept injection throughput near its four-core level and adds a
+paired check of nine earlier application profiles.
 
 ## How to read the results
 
@@ -46,6 +48,53 @@ separate by processor, compiler and placement.
   Cross-thread edges and changes on resumption are application counters.
   They measure different events.
 
+## Which results held on all three machines?
+
+[The verifier](consistency.py) aligns the two placements, seven jobs,
+three CPU budgets and three engine comparisons across **2,268 original
+processes**. It computes the existing verdict separately on each host.
+These counts describe agreement across the three machines we used.
+An architecture, its memory system, the guest and the host scheduler
+all changed together.
+
+Each row has 21 settings. **CPU and rate** counts any simultaneous
+improvement in both medians on all three hosts. **Win**, **other** and
+**loss** require the same verdict on all three, and **mixed** means
+the verdict differed. The last two columns restrict common wins to
+those that survive dropping each of the six complete orderings in turn
+or clear the limits in every individual pair on each machine.
+
+| Placement | Comparison | CPU and rate | Win | Other | Loss | Mixed | Wins after omissions | All 18 pairs win |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pinned | U1 vs Tokio | 11 | 8 | 1 | 6 | 6 | 7 | 5 |
+| Pinned | U4 vs Tokio | 12 | 9 | 1 | 9 | 2 | 9 | 8 |
+| Pinned | U4 vs U1 | 2 | 0 | 10 | 2 | 9 | 0 | 0 |
+| Open | U1 vs Tokio | 12 | 10 | 1 | 5 | 5 | 10 | 8 |
+| Open | U4 vs Tokio | 12 | 9 | 1 | 5 | 6 | 9 | 8 |
+| Open | U4 vs U1 | 0 | 0 | 9 | 0 | 12 | 0 | 0 |
+
+Both Unslow configurations beat Tokio in all 18 pairs on pinned chain
+at four and eight cores, fanout at eight, yield at eight and injection
+at one. Both lost all 18 pairs for single-core fanout, eight-core skew,
+and echo at one and four. The additional workers earned their clearest
+benefit in the separate blocked-poll test.
+
+Three differences are worth retaining. Percentages below give change
+in CPU per job and change in rate, respectively, using the two medians
+on each host. Pinned placement applies throughout.
+
+| Application | Comparison | Intel | AMD | Graviton3 |
+| --- | --- | --- | --- | --- |
+| Compute, 4 | U1 vs Tokio | −39%, +24% | −17%, +14% | −27%, −22% |
+| Injection, 8 | U1 vs Tokio | +30%, −17% | −48%, +42% | −45%, +21% |
+| Yield, 8 | U4 vs U1 | +16%, +2% | −3%, +6% | −16%, +24% |
+
+Four-core compute favored U1 on the two x86 guests in aggregate,
+but only three of six Intel and four of six AMD pairs met all the
+limits. The Graviton3 result for U4 vs U1 on eight-core yield cleared
+them six times. The Intel injection loss also held in every pair.
+Neither result justifies dispatch by CPU model alone.
+
 ## What is retained per host
 
 | Inputs | Processes | Purpose |
@@ -56,9 +105,11 @@ separate by processor, compiler and placement.
 | `requests.csv` | 414 | One external caller, 23 settings, same two versions plus Tokio, six orders |
 | `peers.csv` | 162 | Forced split and negative controls, earlier release, recovery disabled and enabled |
 
-Graviton3 also has the 432 width and 144 interval control launches
+AMD and Graviton3 each have the 432 width and 144 interval control launches
 described below. Their replay checks all input counts, masks, order and
-the width control's default binary hash against the main run.
+the width control's default binary hash against the main run. AMD adds
+432 [regression lab processes](AMD.md#earlier-regression-lab-against-this-release)
+comparing d5813d4 and bf21eb7 with the same application sources.
 
 A process can produce several lane rows in `peers.csv`. Count its usage
 once. The direct release contrast includes all code changes between the
@@ -94,6 +145,8 @@ p=experiments/platform
 python3 -B "$p/test_replay.py"
 python3 -B "$p/audit_runs.py"
 python3 -B "$p/audit_runs.py" details
+python3 -B "$p/consistency.py"
+python3 -B "$p/lab.py" "$p/results/amd/revisions.jsonl"
 python3 -B "$p/audit_runs.py" peers
 python3 -B "$p/audit_runs.py" asm
 python3 -B "$p/audit_runs.py" injection

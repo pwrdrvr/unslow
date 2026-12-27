@@ -1,11 +1,15 @@
 """Use the retained data to check both replay and rejection of damaged runs."""
 import csv
+import json
+from pathlib import Path
+import tempfile
 from itertools import permutations
 from collections import Counter
 import unittest
 from unittest.mock import patch
 
 import audit_runs as audit
+import consistency
 import intervals
 import waves
 
@@ -174,6 +178,77 @@ class Coordinator(unittest.TestCase):
                          ("polls", 200000), ("resume_changes", 1), ("width", "129")):
             with self.subTest(key=k), self.assertRaises(ValueError):
                 intervals.validate(dict(row, **{k: value}), spec)
+
+
+class Agreement(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rows = list(consistency.detail())
+
+    def test_all_host_triples(self):
+        rows = list(consistency.align(reversed(self.rows)))
+        self.assertEqual(len(rows), 126)
+        for row in rows:
+            if row["common"] == "mixed":
+                self.assertFalse(row["stable"] or row["unanimous"])
+        chains = [r for r in rows if r["reference"] == "tokio" and r["case"] == "chain"
+                  and r["cpus"] in (4, 8)]
+        self.assertEqual(len(chains), 8)
+        self.assertTrue(all(r["common"] == "win" and r["unanimous"] for r in chains))
+
+    def test_cannot_replace_a_host_or_placement(self):
+        for k, v in [("host", "amd"), ("placement", "pinned")]:
+            rows = [dict(self.rows[0], **{k: v}), *self.rows[1:]]
+            with self.subTest(key=k), self.assertRaisesRegex(ValueError, "duplicate"):
+                list(consistency.align(rows))
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            list(consistency.align(self.rows[1:]))
+
+    def test_order_omission_is_separate_from_six_individual_pairs(self):
+        # All three hosts keep the same aggregate verdict, but one loses
+        # consistency on individual trials and the other on omissions.
+        for key, expected in [("repeats", (0, 1)), ("omissions", (1, 0))]:
+            a = [dict(r, repeats=6, omissions=6) for r in self.rows]
+            first = next(r for r in a if r["host"] == "amd" and r["case"] == "chain"
+                         and r["cpus"] == 8 and r["reference"] == "tokio")
+            first[key] -= 1
+            row, = [r for r in consistency.align(a)
+                    if all(r[k] == first[k] for k in ("placement", "case", "cpus",
+                                                       "reference", "engine"))]
+            self.assertEqual((row["unanimous"], row["stable"]), expected)
+
+    def tamper(self, edit, reason):
+        src = audit.HERE / "results" / "amd"
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            path = src / "revisions.jsonl"
+            lines = list(map(json.loads, path.read_text().splitlines()))
+            edit(lines)
+            (folder / path.name).write_text("".join(json.dumps(r) + "\n" for r in lines))
+            (folder / "affinity.txt").write_bytes((src / "affinity.txt").read_bytes())
+            with self.assertRaisesRegex(ValueError, reason):
+                audit.lab_results(folder)
+
+    def test_wrong_revision_order(self):
+        self.tamper(lambda a: a[1]["order"].reverse(), "revision order")
+
+    def test_changed_placement(self):
+        self.tamper(lambda a: a[0]["host"].update(affinity=[0, 1, 2, 8]), "lab placement")
+
+    def test_runtime_source_swapped(self):
+        def swap(a):
+            builds = a[0]["builds"]
+            builds["after"]["source"]["src/scheduler.rs"] = builds["base"]["source"]["src/scheduler.rs"]
+        self.tamper(swap, "lab source hashes")
+
+    def test_identical_changes_to_both_applications(self):
+        def change(a):
+            for build in a[0]["builds"].values():
+                build["source"]["regression/Cargo.lock"] = "0" * 64
+        self.tamper(change, "lab source hashes")
+
+    def test_dropped_trial(self):
+        self.tamper(lambda a: a.pop(), "shorter|longer")
 
 
 if __name__ == "__main__":

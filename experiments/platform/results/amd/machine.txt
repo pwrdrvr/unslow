@@ -1,0 +1,47 @@
+7f43ac7b6494731d02f3188e42fee92e90880fa7
+0d2741400cc1c0da557cff2ebde2a12e4c2c1458
+bf21eb79e9729d6decc4035cd8683afb93454c68
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+Python 3.12.3
+Linux 7.0.0-1021-aws x86_64
+Ubuntu 24.04.5 LTS
+Architecture:                            x86_64
+CPU(s):                                  16
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9R14
+Thread(s) per core:                      1
+Core(s) per socket:                      16
+Socket(s):                               1
+Hypervisor vendor:                       KVM
+L1d cache:                               512 KiB (16 instances)
+L1i cache:                               512 KiB (16 instances)
+L2 cache:                                16 MiB (16 instances)
+L3 cache:                                64 MiB (2 instances)
+NUMA node(s):                            1
+0,0,0,0
+1,1,0,0
+2,2,0,0
+3,3,0,0
+4,4,0,0
+5,5,0,0
+6,6,0,0
+7,7,0,0
+8,8,0,0
+9,9,0,0
+10,10,0,0
+11,11,0,0
+12,12,0,0
+13,13,0,0
+14,14,0,0
+15,15,0,0
+Cpus_allowed_list:	0-15
+e6a4c20abfc8d12fec42ea15cfb3bb7fb97de2fa9df5a73de6f2634421e8bd68  target/platform/bin/compare
+55856d235b535440253d2a7be0278d0330f597e0ead1e196b68847fec237cac0  target/platform/bin/rescue
+00adeefff619c94fd48c5aad2ee69e905c4118f02effcb8123e2b098018d2227  target/platform/bin/calibrate

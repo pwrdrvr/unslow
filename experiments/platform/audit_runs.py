@@ -5,6 +5,8 @@ from contextlib import redirect_stdout
 import csv
 from io import StringIO
 from itertools import product
+from hashlib import sha256
+import json
 from pathlib import Path
 import re
 from statistics import median
@@ -26,8 +28,8 @@ import intervals
 import waves
 
 HOSTS = {"intel": ("x86_64", 32), "arm": ("aarch64", 16), "amd": ("x86_64", 16)}
-PUBLISHED = ["intel", "arm"]
-EXTRA = {"arm": ("waves", "intervals")}
+PUBLISHED = ["intel", "arm", "amd"]
+EXTRA = {host: ("waves", "intervals") for host in ("arm", "amd")}
 RELEASES = ["7f43ac7b6494731d02f3188e42fee92e90880fa7",
             "0d2741400cc1c0da557cff2ebde2a12e4c2c1458",
             "bf21eb79e9729d6decc4035cd8683afb93454c68"]
@@ -261,6 +263,33 @@ def table(rows):
     w.writerows(rows)
 
 
+def lab_results(folder):
+    path = folder / "revisions.jsonl"
+    lab.read(path)
+    with path.open() as f:
+        meta = json.loads(next(f))
+        mask = (folder / "affinity.txt").read_text().splitlines()[1].split()[1]
+        require(meta["host"]["affinity"] == list(map(int, mask.split(","))), "lab placement")
+        require(meta["host"]["arch"] == "x86_64" and meta["host"]["model"] == "AMD EPYC 9R14",
+                "lab processor")
+        # Hash the recorded path-to-digest lists. Each entry was checked against
+        # the corresponding Git blob in d5813d4 or bf21eb7 before publication.
+        sources = {
+            "base": "32aa632755342bb9a63479daf53581eeb3afebc36a469efe1e37f41a214f76e5",
+            "after": "071d907dfebb47397897e6a262d6308dc2323eaf6be76ea020d45854903500ae",
+        }
+        for arm, expected in sources.items():
+            build = meta["builds"][arm]
+            require(build["revision_at_build"] == RELEASES[0], "lab runner")
+            sources_json = json.dumps(build["source"], sort_keys=True, separators=(",", ":"))
+            require(sha256(sources_json.encode()).hexdigest() == expected, "lab source hashes")
+        for raw in f:
+            for bundle in json.loads(raw)["bundles"]:
+                window = bundle["machine_cpu"]
+                require(0 <= window["steal"] <= window["ticks"] and window["ticks"] > 0,
+                        "lab CPU ticks")
+
+
 def analyze(folder, host, view):
     version = topology(host, folder)
     controls(folder)
@@ -269,7 +298,7 @@ def analyze(folder, host, view):
         module = {"waves": waves, "intervals": intervals}[study]
         controls_identity(folder, study, module.read(folder / (study + ".csv")))
     if host == "amd":
-        lab.read(folder/"revisions.jsonl")
+        lab_results(folder)
     code = list(assembly(folder))
     if view in ("asm", "peers"):
         for row in (code if view == "asm" else peers):
