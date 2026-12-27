@@ -9,6 +9,11 @@ The [Tokio compatibility check](compat/tokio/README.md) runs unchanged
 application and test sources with a dependency alias. On Linux, 1,543
 of 1,557 cases passed. The [matched comparison](evidence/compatibility/README.md)
 includes CPU, throughput and tail regressions as well as wins.
+In [one-worker fanout](experiments/fanout/README.md), increasing the number
+of outstanding children from nine to ten per client changed Tokio's p99.9
+from 229 µs to 6.35 ms. The trace separates time before a child completes
+from time waiting to observe its result in order. Unslow kept p99.9 below
+300 µs in that pinned comparison but had a higher p99 at widths 10 and 16.
 
 See the [scheduling policy](docs/runtime.md), [task and wake protocol](docs/tasks.md),
 [measurements and regressions](evidence/README.md),
