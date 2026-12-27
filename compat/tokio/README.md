@@ -67,6 +67,10 @@ keeps the same request code and changes where the reactor runs.
 The [live task count study](counts/README.md) compares the unchanged
 `scheduler_counts` application with active sampling during nested joins.
 
+The [cooperative budget experiment](credits/README.md) tests six Unslow
+builds. Batching worker turns cut CPU on several workloads but one
+variant added 165% to median frame latency. The changes remain experimental.
+
 ## Compiled, executed and passed
 
 | Work | Crates.io Tokio | Unslow |

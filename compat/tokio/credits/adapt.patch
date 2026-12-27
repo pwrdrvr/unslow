@@ -1,0 +1,38 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -906,5 +906,3 @@
+-    // Tokio resources (including a ready socket, semaphore or channel) rely
+-    // on a per-poll cooperative budget. Enter the handle once, keeping the
+-    // actual queue, task waker, poll and park entirely on this caller. The
+-    // outer waker signals only this thread's cached parker between turns.
+-    // It is never stored in a task or used as an idle wakeup mechanism.
++    // Ask for a fresh allowance after each exhausted turn and keep one
++    // further turn at full allowance. Other turns temporarily reserve one
++    // unit to restore the previous budget after polling a single job.
+@@ -913,0 +912,2 @@
++            use std::task::{Poll, ready};
++            let mut full = 1_u8;
+@@ -915,3 +915,16 @@
+-                let poll = turn();
+-                if poll.is_pending() {
+-                    cx.waker().wake_by_ref();
++                for _ in 0..32 {
++                    let guard = if full == 0 {
++                        Some(ready!(tokio::task::coop::poll_proceed(cx)))
++                    } else {
++                        None
++                    };
++                    if let Poll::Ready(output) = turn() {
++                        return Poll::Ready(output);
++                    }
++                    let was_full = guard.is_none();
++                    let exhausted = !tokio::task::coop::has_budget_remaining();
++                    drop(guard);
++                    full = if exhausted { 2 } else { full.saturating_sub(1) };
++                    if was_full {
++                        break;
++                    }
+@@ -919 +932,2 @@
+-                poll
++                cx.waker().wake_by_ref();
++                Poll::Pending

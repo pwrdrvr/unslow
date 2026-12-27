@@ -1,0 +1,36 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -875,5 +875,7 @@
+-    // Tokio resources (including a ready socket, semaphore or channel) rely
+-    // on a per-poll cooperative budget. Enter the handle once, keeping the
+-    // actual queue, task waker, poll and park entirely on this caller. The
+-    // outer waker signals only this thread's cached parker between turns.
+-    // It is never stored in a task or used as an idle wakeup mechanism.
++    // Each turn polls at most one job. The cooperative wrapper reserves
++    // one credit before calling the turn, and restores the previous budget
++    // when the worker future remains pending. A Tokio 1.55 pool job
++    // therefore starts with 127 credits, one fewer than a root future.
++    // Preventing that allowance from leaking across turns lets the worker
++    // return to its cached Tokio parker less often. A queue with no work
++    // still blocks on its ordinary condition variable immediately.
+@@ -882,0 +885,5 @@
++            use std::task::Poll;
++            let mut worker =
++                std::pin::pin!(tokio::task::coop::cooperative(std::future::poll_fn(|_| {
++                    turn()
++                })));
+@@ -884,3 +891,7 @@
+-                let poll = turn();
+-                if poll.is_pending() {
+-                    cx.waker().wake_by_ref();
++                for _ in 0..32 {
++                    if let Poll::Ready(output) = worker.as_mut().poll(cx) {
++                        return Poll::Ready(output);
++                    }
++                    if !tokio::task::coop::has_budget_remaining() {
++                        break;
++                    }
+@@ -888 +899,2 @@
+-                poll
++                cx.waker().wake_by_ref();
++                Poll::Pending

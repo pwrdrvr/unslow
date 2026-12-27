@@ -1,0 +1,84 @@
+--- a/src/context.rs
++++ b/src/context.rs
+@@ -174,0 +175,13 @@
++// A pool worker already retains its runtime. Borrow that reference for
++// publication only. Keep the job in the caller on every rejected path so
++// its destructor can run after the CURRENT borrow ends.
++pub(crate) fn with_pool_worker(f: impl FnOnce(&Core)) {
++    inspect(|c| {
++        if let Physical::Worker(home, _) | Physical::Helper(home, _) = &c.physical
++            && home.config.workers != 0
++        {
++            f(home);
++        }
++    });
++}
++
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -525,0 +526,12 @@
++        let local = crate::context::on_worker(self.core.as_ptr());
++        self.publish(&mut q, task, wake, local);
++        #[cfg(feature = "rt")]
++        if let Some(waiter) = q.clock_waiter.take() {
++            drop(q);
++            waiter.wake();
++        }
++    }
++
++    // A pool worker can publish without cloning the waker's task. Nothing
++    // in this section can invoke a user callback or discard a task.
++    fn publish(&self, q: &mut Queue, task: Job, wake: bool, local: bool) {
+@@ -530 +542 @@
+-        if crate::context::on_worker(self.core.as_ptr()) {
++        if local {
+@@ -550,6 +562 @@
+-        self.start(&mut q);
+-        #[cfg(feature = "rt")]
+-        if let Some(waiter) = q.clock_waiter.take() {
+-            drop(q);
+-            waiter.wake();
+-        }
++        self.start(q);
+@@ -771,0 +779,24 @@
++    }
++
++    // Check the lane address, not just an index that a foreign pool
++    // could reuse. The pointer is for identity only. Moved tasks use
++    // the usual rejoin protocol.
++    pub(crate) fn publish_owned(
++        &self,
++        owner: usize,
++        home: *const Lane,
++        take: impl FnOnce() -> Job,
++    ) {
++        if let Some(lane) = self.lanes.get(owner)
++            && Arc::as_ptr(lane) == home
++        {
++            let mut q = lock(&lane.queue);
++            if !q.closed {
++                // Caller runtimes have an adapter waker and must never
++                // run its callbacks while the pool context is borrowed.
++                debug_assert_ne!(self.config.workers, 0);
++                #[cfg(feature = "rt")]
++                debug_assert!(q.clock_waiter.is_none());
++                lane.publish(&mut q, take(), true, true);
++            }
++        }
+--- a/src/task.rs
++++ b/src/task.rs
+@@ -686 +686,13 @@
+-        self.notify(0);
++        let old = self.state.fetch_or(NOTIFIED, AcqRel);
++        if old & (DONE | NOTIFIED | RUNNING) != 0 {
++            return;
++        }
++        let owner = self.owner.load(Relaxed);
++        let home = Arc::as_ptr(&self.home);
++        let mut job = Some(self);
++        context::with_pool_worker(|core| {
++            core.publish_owned(owner, home, || job.take().unwrap());
++        });
++        if let Some(job) = job {
++            job.home.enqueue(owner, job.clone(), true);
++        }
