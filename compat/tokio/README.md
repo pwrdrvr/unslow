@@ -121,6 +121,40 @@ on **both** engines in the alternative timer path. A foreign poll can
 have a different physical worker and entered timer owner. That fixture
 is outside the 197 files and remains a separate limitation.
 
+## Additional build and streaming checks
+
+Two more sets of pinned clients have their own [locked dependencies](fixtures.lock)
+and [results](results/fixtures.json). They are outside the 1,557 runtime
+cases and the scored performance gate.
+
+| Check | Tokio | Unslow |
+| --- | ---: | ---: |
+| Full macro pass and compile-fail expectations | 10/12 | 10/12 |
+| Narrow runtime macro expectations, including two repeated cases | 2/3 | 1/3 |
+| Macro Clippy command and corresponding runtime test | Both passed | Both passed |
+| Axum SSE reader tests | 2/2 | 2/2 |
+| Streaming server configurations | 4/4 | 4/4 |
+
+Both arms compiled all six positive full-feature clients. Both rejected
+all six invalid inputs. Two diagnostic snapshots disagreed with the
+pinned text. The invalid `select!` diagnostic refers to a registry path
+instead of a workspace path. The type mismatch reports the async block
+with a longer file path and source span. The snapshots still count as
+failures. The narrow configuration repeats the `select!` discrepancy.
+It also tests that `#[tokio::main]` rejects the default multi-thread
+flavor when the user enabled only `rt` and macros. Unslow's closest
+feature, `tokio`, enables multi-thread support. That example compiled,
+which fails the negative test. The harness preserves that feature gap.
+
+The published Tokio client drove both Axum servers with and without
+heartbeats, at one and twelve workers. Each configuration checked 4,096
+events on each of twelve streams, 393,216 events across eight processes
+per role. The client checked event content and sequence, with timing
+samples retained for each group of 256. The application spawns its
+server through the chosen dependency. Axum's internal connection tasks
+still use its own Tokio dependency. This checks interoperability without
+attributing all handler work to Unslow.
+
 ## How to replay
 
 The checked-in records require Python 3.11 or newer. From the repository
@@ -150,6 +184,7 @@ python3 -B "$u/link.py" "$tree" target/links
 python3 -B "$u/smoke.py" "$tree" target/links target/smoke.jsonl
 python3 -B "$u/applications.py" target/links target/apps.jsonl
 python3 -B "$u/report.py" --frozen target/audit/cases.jsonl target/links/links.jsonl target/smoke.jsonl target/apps.jsonl
+python3 -B "$u/fixtures.py" "$tree/source" target/fixtures
 ```
 
 At the recorded revision `audit.py` and `link.py` each exit 1. Review the
@@ -157,6 +192,9 @@ saved failures, then continue with the next command. A build or inventory
 error can also exit nonzero. The last command rejects missing targets,
 mismatched names or a reduced argument set, even if both arms omit the
 same case. Omit `--frozen` to inspect a different enabled test inventory.
+The additional fixture command also exits 1 on the retained compile-time
+expectation failures. It writes `fixtures.json` and the individual logs
+before returning that result.
 The raw test logs remain in the audit directory. The portable ledger
 contains outcomes, per-process durations, exit statuses and digests.
 

@@ -1,8 +1,31 @@
 import unittest
+from pathlib import Path
+from statistics import median
 import accounting
 
 
 class Accounting(unittest.TestCase):
+    def test_published_width_example(self):
+        folder = Path(__file__).parent / "results"
+        probes = list(accounting.read(folder / "probes.jsonl.gz"))
+
+        def rows(case, n, engine):
+            result = [r for r in probes if (r["case"], r["n"], r["variant"]) == (case, n, engine)]
+            self.assertEqual(sorted(r["rep"] for r in result), list(range(6)))
+            return result
+
+        chain = rows("chain", 4, "candidate")
+        counts = [[w[0] for w in r["workers"]] for r in chain]
+        for record in counts:
+            self.assertEqual(len(record), 4)
+            self.assertEqual(sum(x > 0 for x in record), 1)
+        self.assertEqual(sum(map(sum, counts)), 18_000_048)
+        self.assertEqual(round(median(r["cpu_ns"] / 1e9 / r["seconds"] for r in chain), 2), 1.05)
+        for engine, expected in (("base", [23.8, 88.7]), ("candidate", [23.9, 89.2])):
+            rates = [median(r["ops"] / r["seconds"] for r in rows("cpu", n, engine))
+                     for n in (1, 4)]
+            self.assertEqual([round(rate/1000, 1) for rate in rates], expected)
+
     def setUp(self):
         self.codes = {("probes", name): name for name in ("stock", "owner")}
         self.rows = [

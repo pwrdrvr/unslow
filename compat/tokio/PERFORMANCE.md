@@ -73,6 +73,16 @@ unmodified run.
 
 ### Where the CPU went
 
+The four-worker chain win required **only one polling worker**.
+All 18,000,048 recorded Unslow worker polls across the six launches
+were on one worker within each launch. Mean CPU consumption in a launch
+was typically 1.05 cores. The CPU probe with independent jobs shows
+another way to go faster. From one to four workers its median rate
+rose from 23.8 to 88.7 thousand jobs/s on Tokio and from 23.9 to 89.2
+thousand on Unslow. The [replay check](test_accounting.py) verifies
+the chain placement and CPU rates from the retained worker counters.
+Those counters exclude the calling thread and any separate I/O driver.
+
 The table separates the timed CPU clock inside the application from
 whole-process user and system time. Numbers are independent medians
 over six processes. Whole-process windows include setup and teardown.
