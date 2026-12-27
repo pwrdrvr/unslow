@@ -186,7 +186,9 @@ pub(crate) fn block_in_place<F: FnOnce() -> R, R>(f: F) -> R {
         Physical::Root => None,
         Physical::Worker(home, index) if home.config.workers > 0 => home.lend(index, false),
         Physical::Helper(home, index) => home.lend(index, true),
-        _ => panic!("block_in_place requires a multi-thread worker or an external thread"),
+        _ => panic!(
+            "cannot call `block_in_place` from a `current_thread` runtime or from within a `LocalSet`"
+        ),
     };
     let _permit = guard(&handle, Scope::Blocking);
     // Also suspend the entered Tokio budget and its blocking-context check.

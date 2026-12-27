@@ -139,22 +139,23 @@ impl JoinError {
             None => Err(self),
         }
     }
+
+    fn message(&self) -> Option<String> {
+        // Do not invoke arbitrary format callbacks with the payload locked.
+        let p = crate::lock(self.0.panic.as_ref()?);
+        p.downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| p.downcast_ref::<String>().cloned())
+    }
 }
 
 impl fmt::Display for JoinError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0.panic {
             None => write!(f, "task {} was cancelled", self.id()),
-            Some(p) => {
+            Some(_) => {
                 write!(f, "task {} panicked", self.id())?;
-                // Avoid arbitrary format callbacks with the payload locked.
-                let msg = {
-                    let p = crate::lock(p);
-                    p.downcast_ref::<&str>()
-                        .map(|s| s.to_string())
-                        .or_else(|| p.downcast_ref::<String>().cloned())
-                };
-                if let Some(msg) = msg {
+                if let Some(msg) = self.message() {
                     write!(f, " with message \"{msg}\"")?;
                 }
                 Ok(())
@@ -165,7 +166,14 @@ impl fmt::Display for JoinError {
 
 impl fmt::Debug for JoinError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self, f)
+        if self.is_cancelled() {
+            return write!(f, "JoinError::Cancelled(Id({}))", self.id());
+        }
+        write!(f, "JoinError::Panic(Id({})", self.id())?;
+        if let Some(msg) = self.message() {
+            write!(f, ", {msg:?}")?;
+        }
+        f.write_str(", ...)")
     }
 }
 impl Error for JoinError {}

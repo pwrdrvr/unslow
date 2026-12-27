@@ -1,5 +1,8 @@
 //! Runtime construction, submission, and observability.
 
+#[cfg(feature = "tokio")]
+mod clock;
+
 pub use crate::context::EnterGuard;
 #[cfg(all(feature = "tokio", tokio_unstable))]
 pub use tokio::runtime::UnhandledPanic;
@@ -73,6 +76,9 @@ struct Drivers {
     events: Option<usize>,
     busy_events: Option<usize>,
     max_blocking: Option<usize>,
+    independent: bool,
+    #[cfg(feature = "test-util")]
+    paused: Option<bool>,
 }
 
 /// Configure a worker pool. By default it has four workers per available CPU,
@@ -107,7 +113,8 @@ impl Builder {
     ///
     /// No worker or coordinator threads are started. Pool sizing settings
     /// have no effect. Between calls, spawned tasks stay queued or suspended.
-    /// Optional Tokio I/O and timers still use their separate driver thread.
+    /// Enabled I/O and timers run on the caller by default. With the Tokio
+    /// feature, `separate_driver(true)` can keep them running between calls.
     ///
     /// ```
     /// let rt = unslow::Builder::new_current_thread().build()?;
@@ -271,6 +278,15 @@ impl Builder {
         self
     }
 
+    /// Give a current-thread runtime a separate reactor thread. This lets
+    /// timers and sockets progress even if only `Handle::block_on` is active.
+    /// Requires an enabled driver. Pool runtimes always use a separate reactor.
+    #[cfg(feature = "tokio")]
+    pub fn separate_driver(&mut self, separate: bool) -> &mut Self {
+        self.drivers.independent = separate;
+        self
+    }
+
     /// Let a single owner drain a busy readiness queue between driver waits.
     ///
     /// Off by default. Has an effect only with I/O enabled and one queue
@@ -337,6 +353,24 @@ impl Builder {
     /// error any workers already started are shut down.
     pub fn build(&self) -> io::Result<Runtime> {
         let config = self.config()?;
+        #[cfg(feature = "test-util")]
+        if self.drivers.paused == Some(true) {
+            assert!(
+                self.current_thread,
+                "pausing time requires a current-thread runtime"
+            );
+            assert!(
+                !self.drivers.independent,
+                "pausing time requires a caller-driven clock"
+            );
+        }
+        #[cfg(feature = "tokio")]
+        if self.current_thread
+            && !self.drivers.independent
+            && (self.drivers.io || self.drivers.time)
+        {
+            return self.build_clock(config);
+        }
         #[cfg(feature = "tokio")]
         let (core, driver) = Driver::start(config, self.drivers, self.io_batching)?;
         #[cfg(not(feature = "tokio"))]
@@ -350,6 +384,8 @@ impl Builder {
             background: false,
             #[cfg(feature = "tokio")]
             driver,
+            #[cfg(feature = "tokio")]
+            clock: None,
         };
         for worker in 0..core.config.workers {
             let handle = runtime.handle.clone();
@@ -381,6 +417,8 @@ pub struct Runtime {
     background: bool,
     #[cfg(feature = "tokio")]
     driver: Option<Driver>,
+    #[cfg(feature = "tokio")]
+    clock: Option<clock::Clock>,
 }
 
 impl fmt::Debug for Runtime {
@@ -444,6 +482,10 @@ impl Runtime {
     /// caller can take over when it returns or unwinds. A blocking poll
     /// prevents other spawned tasks from making progress.
     pub fn block_on<F: Future>(&self, future: F) -> F::Output {
+        #[cfg(feature = "tokio")]
+        if let Some(clock) = &self.clock {
+            return clock.block_on(&self.handle, future);
+        }
         if self.handle.core.config.workers == 0 {
             crate::scheduler::current_thread::block_on(&self.handle, future)
         } else {
@@ -499,6 +541,10 @@ impl Drop for Runtime {
         self.handle.core.close();
         let helpers = self.handle.core.take_replacements();
         let background = background || helpers.iter().any(|t| t.thread().id() == current);
+        #[cfg(feature = "tokio")]
+        if let Some(clock) = self.clock.take() {
+            clock.shutdown();
+        }
         if !background {
             for thread in self.threads.drain(..).chain(helpers) {
                 let _ = thread.join();
@@ -601,8 +647,8 @@ impl Handle {
     ///
     /// This drives only the supplied future. On a current-thread runtime
     /// waiting for a spawned task needs a concurrent [`Runtime::block_on`].
-    /// Unlike Tokio's current-thread runtime, enabled I/O and timers can
-    /// progress independently on the dedicated driver.
+    /// Current-thread I/O and timers also need a concurrent [`Runtime::block_on`]
+    /// unless the builder requested a separate driver.
     pub fn block_on<F: Future>(&self, future: F) -> F::Output {
         context::root(self, future)
     }
@@ -687,6 +733,30 @@ struct Driver {
 }
 
 #[cfg(feature = "tokio")]
+impl Drivers {
+    fn apply(self, builder: &mut tokio::runtime::Builder) {
+        if let Some(interval) = self.event_interval {
+            builder.event_interval(interval);
+        }
+        if let Some(n) = self.events {
+            builder.max_io_events_per_tick(n);
+        }
+        if let Some(n) = self.busy_events {
+            builder.max_io_events_per_busy_tick(n);
+        }
+        if let Some(n) = self.max_blocking {
+            builder.max_blocking_threads(n);
+        }
+        if self.io {
+            builder.enable_io();
+        }
+        if self.time {
+            builder.enable_time();
+        }
+    }
+}
+
+#[cfg(feature = "tokio")]
 impl Driver {
     fn start(
         config: Config,
@@ -702,24 +772,7 @@ impl Driver {
             .name("unslow-io".into())
             .spawn(move || {
                 let mut builder = tokio::runtime::Builder::new_current_thread();
-                if let Some(interval) = drivers.event_interval {
-                    builder.event_interval(interval);
-                }
-                if let Some(n) = drivers.events {
-                    builder.max_io_events_per_tick(n);
-                }
-                if let Some(n) = drivers.busy_events {
-                    builder.max_io_events_per_busy_tick(n);
-                }
-                if let Some(n) = drivers.max_blocking {
-                    builder.max_blocking_threads(n);
-                }
-                if drivers.io {
-                    builder.enable_io();
-                }
-                if drivers.time {
-                    builder.enable_time();
-                }
+                drivers.apply(&mut builder);
                 let gate = (drivers.io && batching && config.owners == 1)
                     .then(|| Arc::new(IoGate::default()));
                 if let Some(gate) = gate.clone() {

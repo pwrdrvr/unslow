@@ -68,6 +68,63 @@ impl Lane {
     }
 }
 
+impl Queue {
+    fn finish_turn(&mut self, yielded: Option<super::Job>) {
+        self.driver_polling = false;
+        // A wake during poll can be the only reference to a task.
+        // Publish it before the root can return or unwind.
+        if let Some(task) = yielded {
+            self.workers[0].scheduled += 1;
+            self.push(
+                Ready {
+                    task,
+                    epoch: 0,
+                    placed: 0,
+                    moved: None,
+                    isolated_root: false,
+                },
+                false,
+            );
+        }
+    }
+}
+
+// Only one stock adapter can poll this queue. A root waiting for the
+// Tokio core must never independently poll a task while that core is
+// about to advance time. The adapter owns no user futures across turns.
+#[cfg(feature = "tokio")]
+pub(crate) fn clock_turn(core: &Weak<super::Core>, cx: &mut Context<'_>) -> Poll<()> {
+    let Some(core) = core.upgrade() else {
+        return Poll::Ready(());
+    };
+    let handle = Handle { core };
+    let lane = &handle.core.lanes[0];
+    let waker = cx.waker().clone();
+    let mut q = lock(&lane.queue);
+    q.workers[0].thread = Some(std::thread::current().id());
+    let Some(ready) = lane.caller_next(&mut q) else {
+        q.workers[0].finish();
+        // caller_next armed the inbox while holding the queue lock.
+        // An injector must acquire this lock after releasing its inbox
+        // lock. A dormant wake pushes under this lock directly. Neither
+        // can miss this registration. Never call a waker under the lock.
+        let old = q.clock_waiter.replace(waker);
+        drop(q);
+        drop(old);
+        return Poll::Pending;
+    };
+    drop(q);
+    let yielded = {
+        let _worker = context::guard(&handle, Scope::Worker(0));
+        ready.task.run(0)
+    };
+    lock(&lane.queue).finish_turn(yielded);
+    // Give Tokio a runnable task until we observe an empty lane. The
+    // first empty turn parks without another wake or a polling timer.
+    waker.wake();
+    Poll::Pending
+}
+
 // Called only through a borrowed Runtime. Its drop (and thus queue close)
 // cannot race this loop. Never hold the queue lock across either kind of poll.
 pub(crate) fn block_on<F: Future>(handle: &Handle, future: F) -> F::Output {
@@ -109,22 +166,7 @@ pub(crate) fn block_on<F: Future>(handle: &Handle, future: F) -> F::Output {
                         ready.task.run(0)
                     };
                     q = lock(&lane.queue);
-                    q.driver_polling = false;
-                    // A wake during poll can be the only reference to a task.
-                    // Publish it before the root can return or unwind.
-                    if let Some(task) = yielded {
-                        q.workers[0].scheduled += 1;
-                        q.push(
-                            Ready {
-                                task,
-                                epoch: 0,
-                                placed: 0,
-                                moved: None,
-                                isolated_root: false,
-                            },
-                            false,
-                        );
-                    }
+                    q.finish_turn(yielded);
                     return Poll::Pending;
                 }
             }

@@ -26,6 +26,8 @@ pub(crate) struct Core {
     #[cfg(feature = "tokio")]
     pub driver: Option<tokio::runtime::Handle>,
     #[cfg(feature = "tokio")]
+    pub(crate) caller_clock: std::sync::OnceLock<()>,
+    #[cfg(feature = "tokio")]
     blocking: Mutex<Option<tokio::runtime::Runtime>>,
 }
 
@@ -143,6 +145,9 @@ struct Queue {
     // Only current-thread runtimes can have multiple block_on callers
     // waiting on the same condition variable.
     caller_driving: bool,
+    // Only the caller-owned test clock parks a Tokio adapter here.
+    #[cfg(feature = "tokio")]
+    clock_waiter: Option<std::task::Waker>,
     superseded: Vec<bool>,
     active: bool,
     closed: bool,
@@ -328,6 +333,11 @@ impl Lane {
             let mut q = lock(&self.queue);
             if !q.closed && self.pending.load(Acquire) {
                 self.start(&mut q);
+                #[cfg(feature = "tokio")]
+                if let Some(waiter) = q.clock_waiter.take() {
+                    drop(q);
+                    waiter.wake();
+                }
             }
         }
         Ok(join)
@@ -426,6 +436,11 @@ impl Lane {
             batch.ready(q.depth());
         }
         self.start(&mut q);
+        #[cfg(feature = "tokio")]
+        if let Some(waiter) = q.clock_waiter.take() {
+            drop(q);
+            waiter.wake();
+        }
     }
 
     pub fn enqueue(&self, owner: usize, task: Job) {
@@ -591,6 +606,8 @@ impl Core {
                 stopping: AtomicBool::new(false),
                 #[cfg(feature = "tokio")]
                 driver,
+                #[cfg(feature = "tokio")]
+                caller_clock: std::sync::OnceLock::new(),
                 #[cfg(feature = "tokio")]
                 blocking: Mutex::new(None),
             }
@@ -792,11 +809,18 @@ impl Core {
             let live = std::mem::take(&mut q.live);
             let fifo = std::mem::take(&mut q.fifo);
             let hot = q.hot.take();
+            #[cfg(feature = "tokio")]
+            let waiter = q.clock_waiter.take();
             for signal in &lane.signals {
                 signal.notify_one();
             }
             lane.helper_ready.notify_all();
             detached.push((live, fifo, hot));
+            #[cfg(feature = "tokio")]
+            {
+                drop(q);
+                drop(waiter);
+            }
         }
         #[cfg(feature = "tokio")]
         if let Some(pool) = blocking {

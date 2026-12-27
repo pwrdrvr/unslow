@@ -239,7 +239,11 @@ fn shutdown_closes_dormant_and_unpolled_tasks_and_tolerates_stale_wakes() {
 #[cfg(feature = "tokio")]
 #[test]
 fn timers_run_independently_but_unslow_tasks_require_a_caller() {
-    let rt = Builder::new_current_thread().enable_time().build().unwrap();
+    let rt = Builder::new_current_thread()
+        .enable_time()
+        .separate_driver(true)
+        .build()
+        .unwrap();
     let caller = thread::current().id();
     let (tx, rx) = oneshot::channel();
     rt.handle().block_on(async {

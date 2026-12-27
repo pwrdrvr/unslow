@@ -10,6 +10,7 @@ publish = false
 default = []
 tokio = ["dep:tokio", "tokio/rt-multi-thread"]
 full = ["tokio", "tokio/full"]
+test-util = ["tokio", "tokio/test-util"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)'] }

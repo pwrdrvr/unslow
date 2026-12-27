@@ -33,7 +33,26 @@ pub use task::{JoinError, JoinHandle, spawn, yield_now};
 #[cfg(feature = "full")]
 pub use tokio::{fs, process, signal};
 #[cfg(feature = "tokio")]
-pub use tokio::{io, join, macros, main, net, pin, select, sync, task_local, test, time, try_join};
+pub use tokio::{io, join, macros, main, net, pin, select, sync, task_local, test, try_join};
+
+/// Tokio timers on the runtime's configured clock.
+#[cfg(feature = "tokio")]
+pub mod time {
+    pub use tokio::time::*;
+
+    /// Pause virtual time on a caller-driven current-thread runtime.
+    #[cfg(feature = "test-util")]
+    #[track_caller]
+    pub fn pause() {
+        if let Some(handle) = crate::context::current() {
+            assert!(
+                handle.core.config.workers == 0 && handle.core.caller_clock.get().is_some(),
+                "pausing time requires a caller-driven current-thread runtime"
+            );
+        }
+        tokio::time::pause()
+    }
+}
 
 use std::sync::{Mutex, MutexGuard};
 
