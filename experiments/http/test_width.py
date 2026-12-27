@@ -5,10 +5,37 @@ import unittest
 from unittest.mock import patch
 
 import run
-from wide import client, long_echo, placement, width, plan, upstream
+from wide import client, long_echo, placement, width, plan, upstream, figure
 
 
 class FurtherChecks(unittest.TestCase):
+    def test_echo_chart_uses_original_units(self):
+        rows = []
+        for spec in width.cases():
+            rows.append(
+                dict(
+                    spec=spec,
+                    web=None,
+                    catalog=None,
+                    load=dict(
+                        jobs=65536,
+                        elapsed_ns=327680000,
+                        p99_ns=1000000,
+                        p999_ns=12000000,
+                        costs=dict(user_us=65536, sys_us=65536 * 69, switches=1),
+                    ),
+                )
+            )
+        values = list(figure.ranges(rows))
+        self.assertEqual(len(values), 32)
+        self.assertEqual(
+            {r["metric"]: r["first"] for r in values},
+            dict(rate=200000, total_cpu_ns=70000, p99_us=1000, p999_us=12000),
+        )
+        self.assertIn("70.00 µs per reply", figure.svg(values))
+        with self.assertRaises(ValueError):
+            list(figure.ranges([r for r in rows if r["spec"]["block"] != 0]))
+
     def test_proxy_policy_schedule(self):
         rows = []
         for s in upstream.cases():

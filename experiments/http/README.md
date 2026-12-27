@@ -1,5 +1,11 @@
 # HTTP through an application, a load generator and a reverse proxy
 
+Run `python3 -B experiments/http/verify.py` from the repository root to
+check the published HTTP trials, including runtime identity, socket
+counts, fixed workloads, orders, comparisons and the
+[worker-count chart](wide/results/intel-followup/echo-width.svg).
+This takes Python 3.11+ and uses only local data.
+
 **[Check worker count first](wide/results/intel-followup/README.md).**
 Eight stock Tokio workers used less combined CPU than 32 Unslow workers
 on the same 32 Intel vCPUs in all 16 echo pairs. The proxy and basket

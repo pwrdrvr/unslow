@@ -27,6 +27,12 @@ randomized across two independently seeded sets of eight blocks.
 
 ## Same workers, same affinity
 
+![Throughput peaks at eight workers for both servers. CPU time and p99 on the stock pool then rise. The p99.9 ranges overlap.](echo-width.svg)
+
+[Chart data](echo-width.csv) give the low and high across all 16 launches
+for each configuration and the two medians. Only the points represent
+series medians. The lines span observed values without trimming.
+
 Table entries are [median changes within eight pairs](width-pairs.csv.gz),
 first seed / second seed. The final column counts the individual pairs
 that passed the [combined limits](width-screen.csv.gz). CPU includes
@@ -152,6 +158,7 @@ set -eu
 d=wide/results/intel-followup
 python3 -B -m wide.width "$d" --placement --check
 python3 -B -m wide.width "$d" --check
+python3 -B -m wide.figure --check
 python3 -B -m wide.replay "$d" --stages proxy --check
 python3 -B -m wide.upstream "$d" --check
 python3 -B -m wide.proxy_width "$d" --initial --check
