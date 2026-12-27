@@ -21,6 +21,10 @@ The [32-core AMD run](../experiments/http/wide/results/amd/README.md)
 also tests the proxy and HTTP service with shared and separate CPU sets.
 The [connection audit](../experiments/http/KEEPALIVE.md) checks
 accepted sockets and distinguishes the two legs of the proxy.
+The [worker-count study](../experiments/http/wide/FOLLOWUP.md)
+includes a held-out comparison for the service with eight children.
+The [longer transfer study](../experiments/http/wide/TRANSFERS.md)
+checks saturation and fixed-rate demand with independent socket counters.
 
 The [Tokio compatibility check](../compat/tokio/README.md) runs unchanged
 application and test sources with a dependency alias. On Linux, the

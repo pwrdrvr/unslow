@@ -26,6 +26,7 @@ from wide import (
     plan,
     proxy_width,
     replay,
+    transfers,
     upstream,
     width,
 )
@@ -36,6 +37,7 @@ PRIMARY = "e029518d8f89557900b53c15a6072296b0154fb4"
 LAYOUTS = "9d0eb763ea58a758ff4e1f5682ee09c1b5129f11"
 PROXY = "ac8f5c404ffdd0627b7588e475ffd475f745f448"
 CLIENTS = "2ca94cae7f5a418a63da179fd5fbe77f2317fa9a"
+TRANSFERS = "f94fd2eb1210f30359590a90068782161341d2c9"
 
 
 def small():
@@ -151,6 +153,7 @@ def main():
         ("intel-followup", LAYOUTS, "x86_64", 16, 5),
         ("intel-proxy", PROXY, "x86_64", 16, 1),
         ("intel-clients", CLIENTS, "x86_64", 16, 2),
+        ("intel-transfers", TRANSFERS, "x86_64", 16, 2),
     ):
         folder = WIDE / name
         with redirect_stdout(io.StringIO()):
@@ -161,6 +164,8 @@ def main():
                 audit.save(folder, list(audit.followup(folder, ["proxy-width"])), True, "followup-")
             elif revision == CLIENTS:
                 actual(folder)
+            elif revision == TRANSFERS:
+                transfers.output(folder, True)
             else:
                 layout(folder)
         counts = inventory(folder, files, machine(folder, revision, arch, cores))

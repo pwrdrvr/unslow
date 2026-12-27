@@ -1,5 +1,10 @@
 # Confirming the upload result at different worker counts
 
+On [Intel](results/intel-transfers/README.md), both randomized orders
+favored Unslow at 32 workers on the two saturated workloads. Smaller
+pools had higher peak throughput. Selecting the fastest width on a
+different order left neither workload ahead on all four limits.
+
 The [first 32-vCPU studies](README.md) suggested that saturation,
 worker count and hardware could each change the interpretation. Some
 of the original upload trials lasted just 60 ms. This follow-up fixes
