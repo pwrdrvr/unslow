@@ -12,6 +12,9 @@ if [ "$1" = build ]; then
 fi
 cd experiments/http
 case "$1" in
+  transfers)
+    python3 -B -m wide.transfers "$out/transfers-$2.jsonl" --seed "$2"
+    ;;
   proxy-width)
     python3 -B -m wide.proxy_width target/proxy-width-smoke.jsonl --collect --smoke
     python3 -B -m wide.proxy_width "$out/proxy-width.jsonl" --collect
@@ -40,5 +43,5 @@ case "$1" in
     python3 -B -m wide.client "$out/actual-$2.jsonl" --seed "$2"
     wc -l "$out/actual-$2.jsonl"
     ;;
-  *) echo 'expected build, width, placement, upstream, proxy-width, actual-build, or actual and a seed' >&2; exit 2 ;;
+  *) echo 'expected build, width, placement, upstream, proxy-width, actual-build, or actual/transfers and a seed' >&2; exit 2 ;;
 esac

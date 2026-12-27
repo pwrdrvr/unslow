@@ -44,19 +44,19 @@ def cases():
                     )
 
 
-def collect(path):
+def collect(path, *, schedule=cases):
     meta = plan.machine()
     programs = {stage: runner.identities(stage, meta["arch"]) for stage in ("traffic", "server")}
     with path.open("x") as out, tempfile.TemporaryDirectory() as tmp:
-        for spec in cases():
+        for spec in schedule():
             layout = plan.masks(meta["cores"], spec["panel"])
             data = run.launch(
                 run.BIN, runner.OHA, Path(tmp), spec, masks=layout, server_workers=spec["workers"]
             )
             row = dict(data, spec=spec, machine=meta, binaries=programs[spec["stage"]])
-            runner.validate(row, spec)
             out.write(json.dumps(row, separators=(",", ":"), sort_keys=True) + "\n")
             out.flush()
+            runner.validate(row, spec)
     run.require(
         all(runner.identities(s, meta["arch"]) == v for s, v in programs.items()), "changed binary"
     )
