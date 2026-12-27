@@ -36,9 +36,9 @@ def change(pairs, k):
     return round(100 * (median(b[k] / a[k] for a, b in pairs) - 1), 4)
 
 
-def sensitivity(settings):
+def sensitivity(settings, *, measure=replay.measures):
     for (panel, case, a, b), pairs in settings.items():
-        pair_metrics = [(replay.measures(x), replay.measures(y)) for x, y in pairs]
+        pair_metrics = [(measure(x), measure(y)) for x, y in pairs]
         after_first = [x["spec"]["position"] > y["spec"]["position"] for x, y in pairs]
         run.require(sum(after_first) * 2 == len(pairs), "unbalanced first and second")
 

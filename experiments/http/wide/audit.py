@@ -3,7 +3,6 @@
 import argparse
 from collections import defaultdict
 import gzip
-import json
 from pathlib import Path
 
 import report
@@ -26,13 +25,7 @@ def followup(root, stages):
                 with gzip.open(root / f"proxy-{seed}.jsonl.gz", "rt") as stream:
                     yield from runner.read(stream, "proxy", seed)
         elif stage == "actual":
-            programs = client.identities(root / "identity.json")
-            for seed in client.SEEDS:
-                with gzip.open(root / f"actual-{seed}.jsonl.gz", "rt") as stream:
-                    for line, spec in zip(stream, client.cases(seed), strict=True):
-                        row = json.loads(line)
-                        client.validate(row, spec, programs)
-                        yield row
+            yield from client.read(root)
         else:
             run.require(stage in ("upstream", "proxy-width"), "unknown stage")
             schedule = upstream.cases if stage == "upstream" else proxy_width.cases

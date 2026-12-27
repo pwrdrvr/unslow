@@ -6,6 +6,9 @@ for two builds configured for 128 lanes. We excluded that preflight
 from timing. With 32,768 requests, the [four builds](wide/results/intel-proxy/oha-lanes.csv)
 each used 128 sockets, with at least 150 requests per socket. The
 measured direct runs require the full socket count for every launch.
+The [subsequent timed series](wide/results/intel-clients/README.md)
+met that requirement on all 384 launches. Its 43,008 sockets served
+23–571 requests each. The client and server were separate processes.
 
 **Proxy pools have separate lifetimes.** In the [proxy width study](wide/results/intel-proxy/README.md),
 125 of 128 launches with a per-client pool key kept one socket per

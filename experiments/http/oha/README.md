@@ -1,5 +1,11 @@
 # Running the actual oha client
 
+**[The 32-vCPU repeat](../wide/results/intel-clients/README.md) changed
+the throughput result.** In 96/96 matched upload, download and echo
+pairs at 64 KiB, the Unslow client finished sooner and used more total
+CPU. Every accepted socket was reused. The three-worker comparison
+below ran with separate client and server CPU masks.
+
 The [oha 1.5.0 source](https://crates.io/crates/oha/1.5.0) ran on Unslow
 with a change to the manifest alone. In the multi-thread cases **the
 client was usually slower**. In the one-thread download test p99 fell 14%

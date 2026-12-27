@@ -21,6 +21,8 @@ The [AMD results](results/amd/README.md) repeat those conditions on
 32 cores and add the proxy. The [follow-up protocol](FOLLOWUP.md)
 crosses runtime choice with worker counts, group keys for upstream
 sockets and an actual oha client built on each runtime.
+The [real oha client](results/intel-clients/README.md) on 32 Intel
+vCPUs raised the rate on 64 KiB bodies but spent more CPU per reply.
 
 The [connection audit](audit.py) checks accepted sockets against each
 prescribed client count. In `sockets.csv`, `accepted` is the server

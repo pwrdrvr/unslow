@@ -32,6 +32,7 @@ case "$1" in
     curl --retry 3 -fsSL https://static.crates.io/crates/oha/oha-1.5.0.crate -o target/oha.crate
     python3 -B oha/build.py target/oha.crate --wide
     python3 -B -m wide.client target/actual-smoke.jsonl --seed 261227327 --smoke
+    gzip -n9c target/actual-smoke.jsonl >"$out/actual-preflight.ndjson.gz"
     cp target/clients/identity.json "$out/"
     wc -l target/actual-smoke.jsonl
     ;;

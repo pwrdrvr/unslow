@@ -18,6 +18,7 @@ from oha import clients
 from proxy import long, matrix, reuse
 from wide import (
     audit,
+    client,
     confirm,
     effects,
     figure,
@@ -34,6 +35,7 @@ WIDE = HERE / "wide/results"
 PRIMARY = "e029518d8f89557900b53c15a6072296b0154fb4"
 LAYOUTS = "9d0eb763ea58a758ff4e1f5682ee09c1b5129f11"
 PROXY = "ac8f5c404ffdd0627b7588e475ffd475f745f448"
+CLIENTS = "2ca94cae7f5a418a63da179fd5fbe77f2317fa9a"
 
 
 def small():
@@ -68,6 +70,13 @@ def layout(folder):
     upstream.replay(folder, True)
     proxy_width.replay(folder, True, True)
     rows = list(audit.followup(folder, ("width", "placement", "proxy", "upstream")))
+    audit.save(folder, rows, True, "followup-")
+
+
+def actual(folder):
+    client.replay(folder, True)
+    rows = client.read(folder)
+    client.verify_preflight(folder, rows)
     audit.save(folder, rows, True, "followup-")
 
 
@@ -140,6 +149,7 @@ def main():
         ("amd", PRIMARY, "x86_64", 32, 11),
         ("intel-followup", LAYOUTS, "x86_64", 16, 5),
         ("intel-proxy", PROXY, "x86_64", 16, 1),
+        ("intel-clients", CLIENTS, "x86_64", 16, 2),
     ):
         folder = WIDE / name
         with redirect_stdout(io.StringIO()):
@@ -148,6 +158,8 @@ def main():
             elif revision == PROXY:
                 proxy_width.replay(folder, True)
                 audit.save(folder, list(audit.followup(folder, ["proxy-width"])), True, "followup-")
+            elif revision == CLIENTS:
+                actual(folder)
             else:
                 layout(folder)
         counts = inventory(folder, files, machine(folder, revision, arch, cores))

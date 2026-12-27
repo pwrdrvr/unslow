@@ -106,7 +106,8 @@ def paired(rows, blocks=BLOCKS, grouping=group, *, measure=costs):
             left = [x[metric] for x, y in series]
             right = [y[metric] for x, y in series]
             gains = sum(
-                b > a if metric == "rate" else b < a for a, b in zip(left, right, strict=True)
+                b > a if metric in ("rate", "process_rate") else b < a
+                for a, b in zip(left, right, strict=True)
             )
             changes = [100 * (b / a - 1) for a, b in zip(left, right, strict=True) if a > 0]
 

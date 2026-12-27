@@ -60,6 +60,7 @@ def identities(file):
         run.require(arm["entry"] == build.WIDE_ATTRS[name[1:]], "entry")
         run.require(arm["main"] == arms["T" + name[1:]]["main"], "changed source")
         run.require(arm["lock"] == run.sha(build.HERE / (role + ".lock")), "lock")
+        run.require(len(bytes.fromhex(arm["binary"])) == 32, "client hash")
     run.require(arms["T"]["main"] == book["original"]["src/main.rs"], "stock source")
     return {k: v["binary"] for k, v in arms.items()}
 
@@ -69,6 +70,7 @@ def validate(row, spec, programs):
     run.require(row["binaries"]["oha"] == programs[spec["variant"]], "client changed")
     run.require(len(bytes.fromhex(row["binaries"]["application"])) == 32, "server hash")
     run.validate(row, spec, masks=masks)
+    run.require(row["load"]["process_ns"] >= row["load"]["elapsed_ns"], "process duration")
 
 
 def collect(path, seed, smoke):
@@ -99,8 +101,7 @@ def collect(path, seed, smoke):
             try:
                 validate(row, spec, programs)
             except ValueError:
-                web = row["web"]
-                print("failed validation", spec, web, flush=True)
+                print("failed validation", spec, row["web"], flush=True)
                 raise
     check()
 
@@ -119,12 +120,13 @@ def groups(rows):
     return groups
 
 
-def replay(root, check):
+def read(root, *, preflight=False):
     programs = identities(root / "identity.json")
     rows = []
-    for seed in SEEDS:
-        with gzip.open(root / f"actual-{seed}.jsonl.gz", "rt") as f:
-            for line, spec in zip(f, cases(seed), strict=True):
+    for seed in SEEDS[:1] if preflight else SEEDS:
+        file = "actual-preflight.ndjson.gz" if preflight else f"actual-{seed}.jsonl.gz"
+        with gzip.open(root / file, "rt") as f:
+            for line, spec in zip(f, cases(seed, preflight), strict=True):
                 row = json.loads(line)
                 validate(row, spec, programs)
                 if rows:
@@ -134,15 +136,40 @@ def replay(root, check):
                         "machine or server changed",
                     )
                 rows.append(row)
-    metrics = list(report.paired(rows, grouping=groups))
+    return rows
+
+
+def verify_preflight(root, measured):
+    trials = read(root, preflight=True)
+    for pilot, row in zip(trials, measured[: len(trials)], strict=True):
+        run.require(pilot["spec"] == dict(row["spec"], smoke=True), "preflight plan")
+        for k in ("machine", "binaries", "masks"):
+            run.require(pilot[k] == row[k], "preflight changed " + k)
+    return trials
+
+
+def costs(row):
+    # Preserve oha's own interval for the primary throughput and the screen.
+    # Count process launch through exit separately, including runtime teardown.
+    metrics = report.costs(row)
+    load = row["load"]
+    metrics["process_rate"] = 1e9 * load["jobs"] / load["process_ns"]
+    metrics["outside_ms"] = (load["process_ns"] - load["elapsed_ns"]) / 1e6
+    metrics["client_cores"] = metrics["load_cpu_ns"] * load["jobs"] / load["process_ns"]
+    return metrics
+
+
+def replay(root, check):
+    rows = read(root)
+    metrics = list(report.paired(rows, grouping=groups, measure=costs))
     for name, values in (
         ("pairs", metrics),
         ("screen", screen.evaluate(rows, grouping=groups)),
-        ("orders", effects.sensitivity(groups(rows))),
+        ("orders", effects.sensitivity(groups(rows), measure=report.costs)),
     ):
         path = root / f"actual-{name}.csv.gz"
         body = report.table(values).encode()
-        if check:
+        if check or path.exists():
             run.require(gzip.decompress(path.read_bytes()) == body, "actual client " + name)
         else:
             with path.open("xb") as f:

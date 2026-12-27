@@ -1,0 +1,60 @@
+{
+  "arms": {
+    "T": {
+      "binary": "89af5d2e4f15dd884e6321cb9524858a3638f90174c6588902b7cb6d2c9af981",
+      "entry": "#[tokio::main]",
+      "identity": [
+        "tokio::runtime::handle::Handle",
+        "32",
+        "false"
+      ],
+      "lock": "8d4c544da77206dbec93a658330e3c8f738835a3178d10e7fdbaa49a1717826b",
+      "main": "95e8fdda3ad9a29e846046112a698858dc683d0530dc8ddc73d45f31b5dd55a5"
+    },
+    "T32": {
+      "binary": "d92d2c7a1671f7c3a46971cda63c872b838b16c4e1b7ce1cbd0cfd95ff4d481f",
+      "entry": "#[tokio::main(worker_threads = 32)]",
+      "identity": [
+        "tokio::runtime::handle::Handle",
+        "32",
+        "false"
+      ],
+      "lock": "8d4c544da77206dbec93a658330e3c8f738835a3178d10e7fdbaa49a1717826b",
+      "main": "e888ee56cd1c84374bdc347997ed4704521522eaaa1020a45e01a93c039d348a"
+    },
+    "U": {
+      "binary": "6944abc035e8aee2914e2168a0b3dc7f34dde732cfeae16c74d64936978204fe",
+      "entry": "#[tokio::main]",
+      "identity": [
+        "unslow::runtime::Handle",
+        "128",
+        "true"
+      ],
+      "lock": "0241519d71300a9987c37e8d7d6f725d7bfb5ff30ab127d3768aa6f140a6da23",
+      "main": "95e8fdda3ad9a29e846046112a698858dc683d0530dc8ddc73d45f31b5dd55a5"
+    },
+    "U32": {
+      "binary": "d25188899241ae17a779e1fe0a62446b3acee121fa4a1f4ee56cf59dd825b756",
+      "entry": "#[tokio::main(worker_threads = 32)]",
+      "identity": [
+        "unslow::runtime::Handle",
+        "32",
+        "true"
+      ],
+      "lock": "0241519d71300a9987c37e8d7d6f725d7bfb5ff30ab127d3768aa6f140a6da23",
+      "main": "e888ee56cd1c84374bdc347997ed4704521522eaaa1020a45e01a93c039d348a"
+    }
+  },
+  "original": {
+    "src/client.rs": "22248070e89adff781b095aad561409c217aa18a1118b481305d032fbe01ab14",
+    "src/db.rs": "bcf5b75ca199dcaf193a22c23b3e8c44fc77b49d0557c5c3b500ca2ec8def2a5",
+    "src/histogram.rs": "4e1f81978a177024a9505ed9f0b1eb6b94050363a510fa7f09caeed8fae973e2",
+    "src/main.rs": "95e8fdda3ad9a29e846046112a698858dc683d0530dc8ddc73d45f31b5dd55a5",
+    "src/monitor.rs": "aa8824efb365e657cd1212ee6fe3c6291a8f4f5eda20068d9242cb875519c6c1",
+    "src/pcg64si.rs": "87ea6ba004a00073412762f7ed36cd53aa4fc3a415ab1b6d4211c58abb10c6d6",
+    "src/printer.rs": "26014de7fc255fd598b0abb0244737dd4a3eb7d58b6338ca8780ce03c0feb4a2",
+    "src/result_data.rs": "d199c4962b2542a52f630c28be7bd845c75ad29ef6432c2a64cf913577aff233",
+    "src/timescale.rs": "89db338783d9938b0d218f2670fd4653d903f97e55cd49db31d126afd9425fc4",
+    "src/url_generator.rs": "dc961c95ac70aca8653c79975b5133534c0a523eaa22580ec81092761a3cd745"
+  }
+}
