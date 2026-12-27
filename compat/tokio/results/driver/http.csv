@@ -6,6 +6,7 @@ downstream/4000/64,stock-pool,stock-shared,p99_ns,8,11287409.0,11290287.0,-0.158
 downstream/4000/64,stock-pool,stock-shared,p999_ns,8,11979255.0,11877345.0,0.0345,-6.9778,3.1578,4
 downstream/4000/64,stock-pool,stock-shared,start_late_p99_ns,8,141056.5,144571.0,1.2358,-23.7612,21.6724,4
 downstream/4000/64,stock-pool,stock-shared,driver_cpu_ns/op,8,94979.605,94156.7365,-3.281,-11.2462,12.7443,5
+downstream/4000/64,stock-pool,stock-shared,combined_cpu_ns/op,8,149055.2293,145716.4607,-1.8992,-9.528,23.4683,5
 downstream/4000/64,stock-pool,stock-shared,user_ns/op,8,9100.6875,8950.375,13.3418,-54.3906,47.5201,3
 downstream/4000/64,stock-pool,stock-shared,system_ns/op,8,42871.625,41314.5625,-1.7209,-17.557,58.3202,4
 downstream/4000/64,stock-pool,stock-shared,switches,8,8357.5,8064.5,-3.6319,-18.411,13.6403,7
@@ -16,6 +17,7 @@ downstream/4000/64,owner-pool,owner-shared,p99_ns,8,11404608.0,11420515.0,0.283,
 downstream/4000/64,owner-pool,owner-shared,p999_ns,8,12016058.5,12035646.5,-0.4788,-11.2601,1.8107,5
 downstream/4000/64,owner-pool,owner-shared,start_late_p99_ns,8,139021.0,147410.0,5.6375,-6.6265,51.6586,3
 downstream/4000/64,owner-pool,owner-shared,driver_cpu_ns/op,8,99131.7895,98417.0617,4.6313,-12.2435,28.3797,4
+downstream/4000/64,owner-pool,owner-shared,combined_cpu_ns/op,8,168217.9385,154574.1811,-3.1352,-16.4862,5.9121,6
 downstream/4000/64,owner-pool,owner-shared,user_ns/op,8,13059.9375,11513.6875,-19.2966,-31.0028,108.2941,5
 downstream/4000/64,owner-pool,owner-shared,system_ns/op,8,53272.0,43813.8125,-19.1701,-33.6416,-6.62,8
 downstream/4000/64,owner-pool,owner-shared,switches,8,18182.0,8265.5,-53.502,-59.2255,-41.9071,8
@@ -26,6 +28,7 @@ downstream/4000/64,stock-shared,owner-shared,p99_ns,8,11290287.0,11420515.0,0.80
 downstream/4000/64,stock-shared,owner-shared,p999_ns,8,11877345.0,12035646.5,1.7216,-5.3396,4.3807,2
 downstream/4000/64,stock-shared,owner-shared,start_late_p99_ns,8,144571.0,147410.0,0.545,-24.7335,58.4989,3
 downstream/4000/64,stock-shared,owner-shared,driver_cpu_ns/op,8,94156.7365,98417.0617,2.1519,-4.8014,17.9969,2
+downstream/4000/64,stock-shared,owner-shared,combined_cpu_ns/op,8,145716.4607,154574.1811,5.1149,-2.0389,17.0697,2
 downstream/4000/64,stock-shared,owner-shared,user_ns/op,8,8950.375,11513.6875,35.2246,-15.206,73.1771,1
 downstream/4000/64,stock-shared,owner-shared,system_ns/op,8,41314.5625,43813.8125,7.3084,-10.1604,22.4709,3
 downstream/4000/64,stock-shared,owner-shared,switches,8,8064.5,8265.5,2.3293,-12.9533,21.3922,4
@@ -36,6 +39,7 @@ downstream/4000/64,stock-pool,owner-shared,p99_ns,8,11287409.0,11420515.0,0.6332
 downstream/4000/64,stock-pool,owner-shared,p999_ns,8,11979255.0,12035646.5,-0.0791,-3.9746,4.8458,4
 downstream/4000/64,stock-pool,owner-shared,start_late_p99_ns,8,141056.5,147410.0,4.4719,-23.5259,24.4786,3
 downstream/4000/64,stock-pool,owner-shared,driver_cpu_ns/op,8,94979.605,98417.0617,8.8995,-10.5427,21.0979,3
+downstream/4000/64,stock-pool,owner-shared,combined_cpu_ns/op,8,149055.2293,154574.1811,9.4289,-6.6368,21.9822,2
 downstream/4000/64,stock-pool,owner-shared,user_ns/op,8,9100.6875,11513.6875,38.7123,-42.0589,124.1904,1
 downstream/4000/64,stock-pool,owner-shared,system_ns/op,8,42871.625,43813.8125,5.9696,-10.4223,42.2342,3
 downstream/4000/64,stock-pool,owner-shared,switches,8,8357.5,8265.5,-0.5329,-14.5392,6.2949,5
@@ -46,6 +50,7 @@ echo/4000/16,stock-pool,stock-shared,p99_ns,8,314318.5,307211.5,-7.7874,-36.4166
 echo/4000/16,stock-pool,stock-shared,p999_ns,8,460604.0,390253.5,-15.6442,-89.9422,11.3281,6
 echo/4000/16,stock-pool,stock-shared,start_late_p99_ns,8,131838.5,132475.0,-4.0038,-34.5078,7.0124,5
 echo/4000/16,stock-pool,stock-shared,driver_cpu_ns/op,8,121458.6524,120126.2944,-0.3395,-33.2953,21.6562,4
+echo/4000/16,stock-pool,stock-shared,combined_cpu_ns/op,8,200737.9041,193576.3941,-5.2418,-38.866,26.4844,5
 echo/4000/16,stock-pool,stock-shared,user_ns/op,8,15031.9375,8861.375,-26.2381,-100.0,63.3261,5
 echo/4000/16,stock-pool,stock-shared,system_ns/op,8,64949.8125,57012.75,-2.2511,-38.7653,51.1989,4
 echo/4000/16,stock-pool,stock-shared,switches,8,9987.5,9997.0,-1.9258,-15.6266,32.7898,4
@@ -56,6 +61,7 @@ echo/4000/16,owner-pool,owner-shared,p99_ns,8,323678.5,308388.0,-7.6713,-24.723,
 echo/4000/16,owner-pool,owner-shared,p999_ns,8,419448.0,410028.5,-2.3903,-75.8285,13.1757,5
 echo/4000/16,owner-pool,owner-shared,start_late_p99_ns,8,141139.5,137017.0,-0.1442,-19.5399,15.4356,4
 echo/4000/16,owner-pool,owner-shared,driver_cpu_ns/op,8,112988.2633,118671.5707,-1.2524,-8.4562,15.9274,5
+echo/4000/16,owner-pool,owner-shared,combined_cpu_ns/op,8,196699.3818,185472.371,-9.0827,-18.0253,11.0629,5
 echo/4000/16,owner-pool,owner-shared,user_ns/op,8,11974.0,12289.6875,13.5931,-42.7408,233.7152,4
 echo/4000/16,owner-pool,owner-shared,system_ns/op,8,73430.0,59868.9375,-19.876,-37.3548,-2.6513,8
 echo/4000/16,owner-pool,owner-shared,switches,8,16912.5,10060.5,-41.8219,-49.8728,-30.3972,8
@@ -66,6 +72,7 @@ echo/4000/16,stock-shared,owner-shared,p99_ns,8,307211.5,308388.0,3.8595,-7.0948
 echo/4000/16,stock-shared,owner-shared,p999_ns,8,390253.5,410028.5,8.954,-16.2008,68.2676,2
 echo/4000/16,stock-shared,owner-shared,start_late_p99_ns,8,132475.0,137017.0,2.6496,-5.4378,10.249,1
 echo/4000/16,stock-shared,owner-shared,driver_cpu_ns/op,8,120126.2944,118671.5707,1.0137,-9.548,19.2417,3
+echo/4000/16,stock-shared,owner-shared,combined_cpu_ns/op,8,193576.3941,185472.371,-0.9145,-8.6952,35.3087,4
 echo/4000/16,stock-shared,owner-shared,user_ns/op,8,8861.375,12289.6875,,,,2
 echo/4000/16,stock-shared,owner-shared,system_ns/op,8,57012.75,59868.9375,-12.5914,-21.1644,47.0868,5
 echo/4000/16,stock-shared,owner-shared,switches,8,9997.0,10060.5,-2.608,-19.4303,23.6477,5
@@ -76,6 +83,7 @@ echo/4000/16,stock-pool,owner-shared,p99_ns,8,314318.5,308388.0,-5.2169,-33.9886
 echo/4000/16,stock-pool,owner-shared,p999_ns,8,460604.0,410028.5,-10.3103,-88.8466,19.2485,5
 echo/4000/16,stock-pool,owner-shared,start_late_p99_ns,8,131838.5,137017.0,-2.3466,-29.0445,17.98,6
 echo/4000/16,stock-pool,owner-shared,driver_cpu_ns/op,8,121458.6524,118671.5707,-2.0459,-20.4602,26.359,6
+echo/4000/16,stock-pool,owner-shared,combined_cpu_ns/op,8,200737.9041,185472.371,-7.1539,-17.2804,32.0138,7
 echo/4000/16,stock-pool,owner-shared,user_ns/op,8,15031.9375,12289.6875,-11.8833,-43.8107,106.9843,5
 echo/4000/16,stock-pool,owner-shared,system_ns/op,8,64949.8125,59868.9375,-11.8904,-38.0841,84.2157,6
 echo/4000/16,stock-pool,owner-shared,switches,8,9987.5,10060.5,4.3361,-21.4298,20.8466,3
@@ -86,6 +94,7 @@ fork/10000/16,stock-pool,stock-shared,p99_ns,8,1086465.0,2189268.5,-7.7377,-95.1
 fork/10000/16,stock-pool,stock-shared,p999_ns,8,2502507.0,3728805.5,-22.8833,-92.751,1312.2531,5
 fork/10000/16,stock-pool,stock-shared,start_late_p99_ns,8,192470.5,749230.5,-5.1766,-96.281,2078.7896,4
 fork/10000/16,stock-pool,stock-shared,driver_cpu_ns/op,8,43459.5295,47756.0262,1.418,-11.3523,12.9308,4
+fork/10000/16,stock-pool,stock-shared,combined_cpu_ns/op,8,112601.4873,117223.4018,-0.5207,-7.752,14.2275,4
 fork/10000/16,stock-pool,stock-shared,user_ns/op,8,47300.125,50623.675,-7.9048,-69.3369,58.8951,5
 fork/10000/16,stock-pool,stock-shared,system_ns/op,8,18096.85,17485.325,-39.6389,-100.0,4190.1155,4
 fork/10000/16,stock-pool,stock-shared,switches,8,18993.5,18615.5,-0.1263,-6.7874,4.4835,4
@@ -96,6 +105,7 @@ fork/10000/16,owner-pool,owner-shared,p99_ns,8,656283.5,1074540.0,58.8424,-96.73
 fork/10000/16,owner-pool,owner-shared,p999_ns,8,3181856.0,2641505.5,0.1101,-96.5678,2960.8233,4
 fork/10000/16,owner-pool,owner-shared,start_late_p99_ns,8,181235.5,217857.5,159.0188,-97.882,7619.2152,4
 fork/10000/16,owner-pool,owner-shared,driver_cpu_ns/op,8,45563.6282,43153.2503,-2.0897,-9.278,4.462,6
+fork/10000/16,owner-pool,owner-shared,combined_cpu_ns/op,8,120537.1493,111783.0821,-7.0009,-13.9964,-3.8701,8
 fork/10000/16,owner-pool,owner-shared,user_ns/op,8,31609.35,65706.125,117.5032,-37.6864,184.4683,3
 fork/10000/16,owner-pool,owner-shared,system_ns/op,8,48045.325,1195.35,-95.7836,-99.0795,183.2215,6
 fork/10000/16,owner-pool,owner-shared,switches,8,39032.0,18046.5,-53.0907,-58.215,-48.9484,8
@@ -106,6 +116,7 @@ fork/10000/16,stock-shared,owner-shared,p99_ns,8,2189268.5,1074540.0,-25.8444,-9
 fork/10000/16,stock-shared,owner-shared,p999_ns,8,3728805.5,2641505.5,-23.7217,-94.4004,4061.4778,4
 fork/10000/16,stock-shared,owner-shared,start_late_p99_ns,8,749230.5,217857.5,112.1936,-97.2763,7379.6477,4
 fork/10000/16,stock-shared,owner-shared,driver_cpu_ns/op,8,47756.0262,43153.2503,-6.3872,-12.7546,14.8961,5
+fork/10000/16,stock-shared,owner-shared,combined_cpu_ns/op,8,117223.4018,111783.0821,1.0228,-8.4732,8.3605,3
 fork/10000/16,stock-shared,owner-shared,user_ns/op,8,50623.675,65706.125,42.9345,-62.601,307.9513,1
 fork/10000/16,stock-shared,owner-shared,system_ns/op,8,17485.325,1195.35,,,,4
 fork/10000/16,stock-shared,owner-shared,switches,8,18615.5,18046.5,-3.1192,-9.87,6.2053,5
@@ -116,6 +127,7 @@ fork/10000/16,stock-pool,owner-shared,p99_ns,8,1086465.0,1074540.0,-11.2804,-96.
 fork/10000/16,stock-pool,owner-shared,p999_ns,8,2502507.0,2641505.5,-10.3942,-94.0166,1282.1446,5
 fork/10000/16,stock-pool,owner-shared,start_late_p99_ns,8,192470.5,217857.5,-0.3928,-97.8639,8372.0044,4
 fork/10000/16,stock-pool,owner-shared,driver_cpu_ns/op,8,43459.5295,43153.2503,0.1431,-8.1544,3.036,4
+fork/10000/16,stock-pool,owner-shared,combined_cpu_ns/op,8,112601.4873,111783.0821,1.8148,-5.4283,6.4215,4
 fork/10000/16,stock-pool,owner-shared,user_ns/op,8,47300.125,65706.125,29.2486,-49.529,203.7835,2
 fork/10000/16,stock-pool,owner-shared,system_ns/op,8,18096.85,1195.35,-89.8955,-99.5141,2632.996,5
 fork/10000/16,stock-pool,owner-shared,switches,8,18993.5,18046.5,-3.4508,-8.0854,4.0973,7
@@ -126,6 +138,7 @@ mixed/10000/100,stock-pool,stock-shared,p99_ns,8,202652995.5,202769659.5,0.0325,
 mixed/10000/100,stock-pool,stock-shared,p999_ns,8,214641598.0,215490748.0,0.1822,-1.2095,2.0287,3
 mixed/10000/100,stock-pool,stock-shared,start_late_p99_ns,8,191564146.0,191421261.5,0.0324,-0.5413,0.7739,4
 mixed/10000/100,stock-pool,stock-shared,driver_cpu_ns/op,8,58056.9503,59548.2116,1.6438,-9.3949,29.1709,4
+mixed/10000/100,stock-pool,stock-shared,combined_cpu_ns/op,8,101008.5213,102668.0696,4.3205,-19.9525,24.5848,3
 mixed/10000/100,stock-pool,stock-shared,user_ns/op,8,11534.125,11995.025,9.8063,-49.9875,62.6707,4
 mixed/10000/100,stock-pool,stock-shared,system_ns/op,8,33143.125,35488.075,2.4663,-33.4335,41.0996,4
 mixed/10000/100,stock-pool,stock-shared,switches,8,14722.0,15431.5,1.6483,-6.0225,34.7816,3
@@ -136,6 +149,7 @@ mixed/10000/100,owner-pool,owner-shared,p99_ns,8,203745892.0,202877087.5,-0.4713
 mixed/10000/100,owner-pool,owner-shared,p999_ns,8,216875622.5,215139694.5,-0.7122,-1.7618,0.504,7
 mixed/10000/100,owner-pool,owner-shared,start_late_p99_ns,8,192348793.5,191492733.5,-0.4477,-1.0059,-0.0318,8
 mixed/10000/100,owner-pool,owner-shared,driver_cpu_ns/op,8,63151.726,54595.8756,-12.3218,-25.9654,15.5788,7
+mixed/10000/100,owner-pool,owner-shared,combined_cpu_ns/op,8,118761.4365,100702.2155,-12.4344,-21.522,9.1797,7
 mixed/10000/100,owner-pool,owner-shared,user_ns/op,8,12008.15,22322.8,90.9302,-51.0117,420.053,2
 mixed/10000/100,owner-pool,owner-shared,system_ns/op,8,40282.3,27029.45,-34.6544,-94.4517,6.8791,7
 mixed/10000/100,owner-pool,owner-shared,switches,8,36697.0,16627.0,-54.9697,-63.2735,-50.0313,8
@@ -146,6 +160,7 @@ mixed/10000/100,stock-shared,owner-shared,p99_ns,8,202769659.5,202877087.5,0.054
 mixed/10000/100,stock-shared,owner-shared,p999_ns,8,215490748.0,215139694.5,-0.1664,-1.4322,0.8765,5
 mixed/10000/100,stock-shared,owner-shared,start_late_p99_ns,8,191421261.5,191492733.5,0.0191,-0.6972,0.246,4
 mixed/10000/100,stock-shared,owner-shared,driver_cpu_ns/op,8,59548.2116,54595.8756,-8.6392,-30.7359,17.4664,6
+mixed/10000/100,stock-shared,owner-shared,combined_cpu_ns/op,8,102668.0696,100702.2155,-3.3306,-17.3285,18.8157,6
 mixed/10000/100,stock-shared,owner-shared,user_ns/op,8,11995.025,22322.8,105.4166,-26.5685,645.1153,2
 mixed/10000/100,stock-shared,owner-shared,system_ns/op,8,35488.075,27029.45,-19.8842,-93.7258,57.1243,5
 mixed/10000/100,stock-shared,owner-shared,switches,8,15431.5,16627.0,2.7707,-1.5112,14.9747,2
@@ -156,6 +171,7 @@ mixed/10000/100,stock-pool,owner-shared,p99_ns,8,202652995.5,202877087.5,0.1288,
 mixed/10000/100,stock-pool,owner-shared,p999_ns,8,214641598.0,215139694.5,0.2076,-1.0106,0.6395,2
 mixed/10000/100,stock-pool,owner-shared,start_late_p99_ns,8,191564146.0,191492733.5,0.084,-0.4377,0.1559,2
 mixed/10000/100,stock-pool,owner-shared,driver_cpu_ns/op,8,58056.9503,54595.8756,-9.2291,-15.9464,15.1552,6
+mixed/10000/100,stock-pool,owner-shared,combined_cpu_ns/op,8,101008.5213,100702.2155,0.8448,-20.3482,17.0094,3
 mixed/10000/100,stock-pool,owner-shared,user_ns/op,8,11534.125,22322.8,137.8325,-34.5666,279.5691,1
 mixed/10000/100,stock-pool,owner-shared,system_ns/op,8,33143.125,27029.45,-25.1747,-91.4641,21.9303,7
 mixed/10000/100,stock-pool,owner-shared,switches,8,14722.0,16627.0,4.8035,-4.5654,41.6197,2
@@ -166,6 +182,7 @@ ping/15000/16,stock-pool,stock-shared,p99_ns,8,138486.5,135992.0,-2.9378,-14.202
 ping/15000/16,stock-pool,stock-shared,p999_ns,8,194972.0,200091.0,-1.4339,-26.5087,30.4826,4
 ping/15000/16,stock-pool,stock-shared,start_late_p99_ns,8,83539.0,87113.0,1.5142,-8.7411,16.5107,3
 ping/15000/16,stock-pool,stock-shared,driver_cpu_ns/op,8,45084.3736,45857.3714,1.8859,-11.1194,14.3918,3
+ping/15000/16,stock-pool,stock-shared,combined_cpu_ns/op,8,62981.4638,63357.6537,1.4104,-8.3147,10.23,4
 ping/15000/16,stock-pool,stock-shared,user_ns/op,8,3605.55,3447.2333,22.3145,-59.5922,51.3461,2
 ping/15000/16,stock-pool,stock-shared,system_ns/op,8,14663.2333,14024.7833,-0.0321,-25.7246,61.5461,4
 ping/15000/16,stock-pool,stock-shared,switches,8,28894.5,27693.5,-2.0125,-9.7538,7.0149,4
@@ -176,6 +193,7 @@ ping/15000/16,owner-pool,owner-shared,p99_ns,8,148348.5,142655.5,-7.3342,-10.882
 ping/15000/16,owner-pool,owner-shared,p999_ns,8,195426.5,200820.0,3.4293,-7.9407,18.5776,3
 ping/15000/16,owner-pool,owner-shared,start_late_p99_ns,8,85034.5,86774.5,0.9279,-7.0831,12.8663,2
 ping/15000/16,owner-pool,owner-shared,driver_cpu_ns/op,8,44038.5392,45476.2616,1.2583,-8.9792,14.5468,3
+ping/15000/16,owner-pool,owner-shared,combined_cpu_ns/op,8,69614.3445,64780.1432,-8.2126,-15.4432,1.579,7
 ping/15000/16,owner-pool,owner-shared,user_ns/op,8,4910.3667,4009.9333,-22.4045,-66.5178,11.6648,5
 ping/15000/16,owner-pool,owner-shared,system_ns/op,8,20003.3667,14783.5667,-27.8034,-39.4333,-0.7796,8
 ping/15000/16,owner-pool,owner-shared,switches,8,55232.0,27594.5,-50.0545,-53.6945,-45.5935,8
@@ -186,6 +204,7 @@ ping/15000/16,stock-shared,owner-shared,p99_ns,8,135992.0,142655.5,3.9758,-3.889
 ping/15000/16,stock-shared,owner-shared,p999_ns,8,200091.0,200820.0,3.5711,-14.744,23.6193,3
 ping/15000/16,stock-shared,owner-shared,start_late_p99_ns,8,87113.0,86774.5,-1.4325,-7.527,12.9822,5
 ping/15000/16,stock-shared,owner-shared,driver_cpu_ns/op,8,45857.3714,45476.2616,-1.9357,-8.8921,4.102,6
+ping/15000/16,stock-shared,owner-shared,combined_cpu_ns/op,8,63357.6537,64780.1432,0.1248,-3.7644,7.2751,4
 ping/15000/16,stock-shared,owner-shared,user_ns/op,8,3447.2333,4009.9333,-5.7123,-46.3082,119.7508,5
 ping/15000/16,stock-shared,owner-shared,system_ns/op,8,14024.7833,14783.5667,3.4234,-15.09,61.9974,2
 ping/15000/16,stock-shared,owner-shared,switches,8,27693.5,27594.5,-1.6822,-7.2862,6.5666,5
@@ -196,6 +215,7 @@ ping/15000/16,stock-pool,owner-shared,p99_ns,8,138486.5,142655.5,5.6379,-5.9239,
 ping/15000/16,stock-pool,owner-shared,p999_ns,8,194972.0,200820.0,7.6168,-19.3608,40.4826,3
 ping/15000/16,stock-pool,owner-shared,start_late_p99_ns,8,83539.0,86774.5,2.2256,-11.7753,13.8705,2
 ping/15000/16,stock-pool,owner-shared,driver_cpu_ns/op,8,45084.3736,45476.2616,-1.8305,-8.0531,12.2959,6
+ping/15000/16,stock-pool,owner-shared,combined_cpu_ns/op,8,62981.4638,64780.1432,2.1152,-5.1345,11.2809,3
 ping/15000/16,stock-pool,owner-shared,user_ns/op,8,3605.55,4009.9333,5.5068,-73.3318,232.5842,4
 ping/15000/16,stock-pool,owner-shared,system_ns/op,8,14663.2333,14783.5667,2.9078,-13.2537,71.5694,4
 ping/15000/16,stock-pool,owner-shared,switches,8,28894.5,27594.5,-1.8882,-10.5361,4.4047,6
@@ -206,6 +226,7 @@ ping/60000/64,stock-pool,stock-shared,p99_ns,8,1697000.0,185526.5,-36.1871,-99.0
 ping/60000/64,stock-pool,stock-shared,p999_ns,8,2490003.5,533078.0,-35.0263,-98.7794,61.0174,6
 ping/60000/64,stock-pool,stock-shared,start_late_p99_ns,8,628699.5,82568.0,-21.1428,-99.3356,58.7467,5
 ping/60000/64,stock-pool,stock-shared,driver_cpu_ns/op,8,20739.4416,19759.6826,-0.7688,-13.4433,4.3737,5
+ping/60000/64,stock-pool,stock-shared,combined_cpu_ns/op,8,33311.9455,31524.1423,-2.5428,-12.6796,3.5737,7
 ping/60000/64,stock-pool,stock-shared,user_ns/op,8,1843.9375,1590.1208,-9.2628,-55.7276,50.6794,6
 ping/60000/64,stock-pool,stock-shared,system_ns/op,8,10921.2,9858.4125,-7.5006,-15.5455,25.6192,6
 ping/60000/64,stock-pool,stock-shared,switches,8,23751.0,26095.5,6.1532,-7.6434,72.4397,1
@@ -216,6 +237,7 @@ ping/60000/64,owner-pool,owner-shared,p99_ns,8,232198.5,795171.0,165.4354,-97.80
 ping/60000/64,owner-pool,owner-shared,p999_ns,8,1054567.0,1323705.5,254.6938,-95.2585,781.7249,3
 ping/60000/64,owner-pool,owner-shared,start_late_p99_ns,8,85942.5,86397.0,8.1248,-98.6009,5047.3241,3
 ping/60000/64,owner-pool,owner-shared,driver_cpu_ns/op,8,21713.3062,20123.6057,-9.2203,-16.2831,-2.5644,8
+ping/60000/64,owner-pool,owner-shared,combined_cpu_ns/op,8,38067.2055,32645.2528,-14.8582,-21.7697,-7.277,8
 ping/60000/64,owner-pool,owner-shared,user_ns/op,8,2251.2208,2203.8042,-7.6778,-34.2914,210.7346,5
 ping/60000/64,owner-pool,owner-shared,system_ns/op,8,13271.8875,10433.9375,-23.259,-50.7229,-13.4305,8
 ping/60000/64,owner-pool,owner-shared,switches,8,73717.0,25113.5,-66.3816,-69.2811,-59.6217,8
@@ -226,6 +248,7 @@ ping/60000/64,stock-shared,owner-shared,p99_ns,8,185526.5,795171.0,122.5663,-92.
 ping/60000/64,stock-shared,owner-shared,p999_ns,8,533078.0,1323705.5,266.2869,-90.4096,1248.9908,2
 ping/60000/64,stock-shared,owner-shared,start_late_p99_ns,8,82568.0,86397.0,9.0507,-95.8452,5112.3865,2
 ping/60000/64,stock-shared,owner-shared,driver_cpu_ns/op,8,19759.6826,20123.6057,-0.7122,-9.2578,8.5045,5
+ping/60000/64,stock-shared,owner-shared,combined_cpu_ns/op,8,31524.1423,32645.2528,2.2791,-8.5465,12.4956,2
 ping/60000/64,stock-shared,owner-shared,user_ns/op,8,1590.1208,2203.8042,42.6939,7.3903,225.5068,0
 ping/60000/64,stock-shared,owner-shared,system_ns/op,8,9858.4125,10433.9375,0.9354,-32.4538,14.1756,4
 ping/60000/64,stock-shared,owner-shared,switches,8,26095.5,25113.5,-2.5565,-15.1986,45.4255,5
@@ -236,6 +259,7 @@ ping/60000/64,stock-pool,owner-shared,p99_ns,8,1697000.0,795171.0,6.4461,-98.848
 ping/60000/64,stock-pool,owner-shared,p999_ns,8,2490003.5,1323705.5,112.6472,-95.3428,674.8187,4
 ping/60000/64,stock-pool,owner-shared,start_late_p99_ns,8,628699.5,86397.0,-41.538,-99.3293,5127.4696,4
 ping/60000/64,stock-pool,owner-shared,driver_cpu_ns/op,8,20739.4416,20123.6057,-2.903,-10.3783,8.176,6
+ping/60000/64,stock-pool,owner-shared,combined_cpu_ns/op,8,33311.9455,32645.2528,-2.0055,-8.9981,10.196,5
 ping/60000/64,stock-pool,owner-shared,user_ns/op,8,1843.9375,2203.8042,23.5446,-29.7773,264.5627,1
 ping/60000/64,stock-pool,owner-shared,system_ns/op,8,10921.2,10433.9375,-9.9063,-28.565,28.6038,7
 ping/60000/64,stock-pool,owner-shared,switches,8,23751.0,25113.5,14.404,-13.0903,58.2906,2
@@ -246,6 +270,7 @@ pipeline/600/24,stock-pool,stock-shared,p99_ns,8,45218277.0,34671715.5,-22.0124,
 pipeline/600/24,stock-pool,stock-shared,p999_ns,8,52904768.0,40652236.5,-12.572,-47.9623,37.4486,6
 pipeline/600/24,stock-pool,stock-shared,start_late_p99_ns,8,5671936.0,3601672.0,-33.5657,-68.1653,23.6423,7
 pipeline/600/24,stock-pool,stock-shared,driver_cpu_ns/op,8,90915.2233,90016.6029,0.6356,-15.5606,14.6013,4
+pipeline/600/24,stock-pool,stock-shared,combined_cpu_ns/op,8,11245035.3871,11193598.2613,-0.1025,-1.1996,0.8076,5
 pipeline/600/24,stock-pool,stock-shared,user_ns/op,8,11083440.0,11033684.5833,-0.4316,-1.1,0.7992,6
 pipeline/600/24,stock-pool,stock-shared,system_ns/op,8,63639.1667,71361.6667,4.3151,-20.5395,96.5576,2
 pipeline/600/24,stock-pool,stock-shared,switches,8,7381.0,7375.5,-2.3824,-25.5736,7.6555,5
@@ -256,6 +281,7 @@ pipeline/600/24,owner-pool,owner-shared,p99_ns,8,37162311.0,31811941.5,-18.4386,
 pipeline/600/24,owner-pool,owner-shared,p999_ns,8,43626183.5,34870308.5,-24.8191,-39.0366,50.7237,6
 pipeline/600/24,owner-pool,owner-shared,start_late_p99_ns,8,3559456.5,3479327.0,-9.0264,-76.4469,184.1944,5
 pipeline/600/24,owner-pool,owner-shared,driver_cpu_ns/op,8,97025.6537,97730.5242,-11.3761,-18.969,16.4627,6
+pipeline/600/24,owner-pool,owner-shared,combined_cpu_ns/op,8,11254599.3667,11181109.9883,-0.5768,-1.2037,-0.0138,8
 pipeline/600/24,owner-pool,owner-shared,user_ns/op,8,11081174.5833,11002398.3333,-0.7248,-0.9877,-0.1531,8
 pipeline/600/24,owner-pool,owner-shared,system_ns/op,8,66531.6667,80380.8333,11.8534,-43.5719,120.3003,3
 pipeline/600/24,owner-pool,owner-shared,switches,8,9386.0,7241.5,-22.6478,-25.3077,-16.5402,8
@@ -266,6 +292,7 @@ pipeline/600/24,stock-shared,owner-shared,p99_ns,8,34671715.5,31811941.5,-5.6264
 pipeline/600/24,stock-shared,owner-shared,p999_ns,8,40652236.5,34870308.5,-9.2191,-40.2739,20.2716,6
 pipeline/600/24,stock-shared,owner-shared,start_late_p99_ns,8,3601672.0,3479327.0,-3.2291,-17.5431,154.8285,5
 pipeline/600/24,stock-shared,owner-shared,driver_cpu_ns/op,8,90016.6029,97730.5242,2.8616,-21.1644,26.7109,4
+pipeline/600/24,stock-shared,owner-shared,combined_cpu_ns/op,8,11193598.2613,11181109.9883,-0.2668,-1.074,0.7115,5
 pipeline/600/24,stock-shared,owner-shared,user_ns/op,8,11033684.5833,11002398.3333,-0.2882,-1.1953,0.3658,6
 pipeline/600/24,stock-shared,owner-shared,system_ns/op,8,71361.6667,80380.8333,8.2397,-46.1172,54.8693,4
 pipeline/600/24,stock-shared,owner-shared,switches,8,7375.5,7241.5,0.2378,-4.021,1.4679,4
@@ -276,6 +303,7 @@ pipeline/600/24,stock-pool,owner-shared,p99_ns,8,45218277.0,31811941.5,-31.7311,
 pipeline/600/24,stock-pool,owner-shared,p999_ns,8,52904768.0,34870308.5,-32.9365,-49.4929,65.3116,6
 pipeline/600/24,stock-pool,owner-shared,start_late_p99_ns,8,5671936.0,3479327.0,-42.5709,-71.1166,215.0757,7
 pipeline/600/24,stock-pool,owner-shared,driver_cpu_ns/op,8,90915.2233,97730.5242,-1.0483,-17.7769,29.996,4
+pipeline/600/24,stock-pool,owner-shared,combined_cpu_ns/op,8,11245035.3871,11181109.9883,-0.5277,-1.2905,0.4889,6
 pipeline/600/24,stock-pool,owner-shared,user_ns/op,8,11083440.0,11002398.3333,-0.6774,-1.0859,0.2028,7
 pipeline/600/24,stock-pool,owner-shared,system_ns/op,8,63639.1667,80380.8333,23.6529,-50.4215,72.7808,1
 pipeline/600/24,stock-pool,owner-shared,switches,8,7381.0,7241.5,-2.0215,-27.6256,6.6986,5
@@ -286,6 +314,7 @@ relay/10000/16,stock-pool,stock-shared,p99_ns,8,162997.5,172962.5,9.4789,-12.617
 relay/10000/16,stock-pool,stock-shared,p999_ns,8,219667.0,246914.0,19.1983,-47.2801,493.4195,3
 relay/10000/16,stock-pool,stock-shared,start_late_p99_ns,8,84066.0,86704.0,6.7326,-9.578,12.6414,2
 relay/10000/16,stock-pool,stock-shared,driver_cpu_ns/op,8,47306.2018,45052.5605,-3.687,-10.2979,10.0592,5
+relay/10000/16,stock-pool,stock-shared,combined_cpu_ns/op,8,81204.2295,81158.1019,0.8397,-10.1275,11.9372,4
 relay/10000/16,stock-pool,stock-shared,user_ns/op,8,11266.4,19892.55,4.3032,-28.2936,377.0887,3
 relay/10000/16,stock-pool,stock-shared,system_ns/op,8,23316.45,16206.5,-0.5626,-86.331,43.655,4
 relay/10000/16,stock-pool,stock-shared,switches,8,19929.0,19931.0,-0.1151,-1.708,0.3214,6
@@ -296,6 +325,7 @@ relay/10000/16,owner-pool,owner-shared,p99_ns,8,191051.0,188970.5,-1.0846,-57.27
 relay/10000/16,owner-pool,owner-shared,p999_ns,8,318050.0,371801.5,28.5982,-85.8144,1344.1011,3
 relay/10000/16,owner-pool,owner-shared,start_late_p99_ns,8,91142.5,88635.5,-2.8669,-26.3666,22.6537,5
 relay/10000/16,owner-pool,owner-shared,driver_cpu_ns/op,8,48934.3421,45676.9812,-3.5503,-11.6428,11.1764,6
+relay/10000/16,owner-pool,owner-shared,combined_cpu_ns/op,8,97374.2709,98287.3335,1.9999,-10.414,14.6555,3
 relay/10000/16,owner-pool,owner-shared,user_ns/op,8,19950.95,19947.675,17.4082,-65.0518,103.2609,4
 relay/10000/16,owner-pool,owner-shared,system_ns/op,8,28687.725,30848.9,-3.3696,-47.4152,340.2793,4
 relay/10000/16,owner-pool,owner-shared,switches,8,39854.0,19634.5,-50.5157,-51.8777,-49.3935,8
@@ -306,6 +336,7 @@ relay/10000/16,stock-shared,owner-shared,p99_ns,8,172962.5,188970.5,15.0235,-0.9
 relay/10000/16,stock-shared,owner-shared,p999_ns,8,246914.0,371801.5,56.8812,-0.388,260.8543,1
 relay/10000/16,stock-shared,owner-shared,start_late_p99_ns,8,86704.0,88635.5,0.6932,-9.7675,31.6486,4
 relay/10000/16,stock-shared,owner-shared,driver_cpu_ns/op,8,45052.5605,45676.9812,-0.7212,-6.0657,8.8101,4
+relay/10000/16,stock-shared,owner-shared,combined_cpu_ns/op,8,81158.1019,98287.3335,18.6974,13.6494,25.1195,0
 relay/10000/16,stock-shared,owner-shared,user_ns/op,8,19892.55,19947.675,10.1336,-36.0964,225.9303,4
 relay/10000/16,stock-shared,owner-shared,system_ns/op,8,16206.5,30848.9,78.1266,-36.491,652.8578,1
 relay/10000/16,stock-shared,owner-shared,switches,8,19931.0,19634.5,-0.9581,-1.9575,1.8134,7
@@ -316,6 +347,7 @@ relay/10000/16,stock-pool,owner-shared,p99_ns,8,162997.5,188970.5,14.9498,-2.220
 relay/10000/16,stock-pool,owner-shared,p999_ns,8,219667.0,371801.5,84.5031,-31.7372,1957.0342,1
 relay/10000/16,stock-pool,owner-shared,start_late_p99_ns,8,84066.0,88635.5,3.7298,-6.8447,48.2909,1
 relay/10000/16,stock-pool,owner-shared,driver_cpu_ns/op,8,47306.2018,45676.9812,-3.2174,-9.9518,16.8706,5
+relay/10000/16,stock-pool,owner-shared,combined_cpu_ns/op,8,81204.2295,98287.3335,19.3586,10.5038,39.512,0
 relay/10000/16,stock-pool,owner-shared,user_ns/op,8,11266.4,19947.675,131.2909,-28.1947,237.9965,1
 relay/10000/16,stock-pool,owner-shared,system_ns/op,8,23316.45,30848.9,27.6553,-18.3928,115.4814,1
 relay/10000/16,stock-pool,owner-shared,switches,8,19929.0,19634.5,-1.5471,-3.6321,0.4435,7

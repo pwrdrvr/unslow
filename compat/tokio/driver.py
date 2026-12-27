@@ -132,6 +132,7 @@ def verify(manifest, suite, rows, count):
             metrics["p999_ns"] = d["p999"]
             metrics["start_late_p99_ns"] = d["start_late_p99_ns"]
             metrics["driver_cpu_ns/op"] = d["driver_cpu_ns"] / d["count"]
+            metrics["combined_cpu_ns/op"] = (d["cpu_ns"] + d["driver_cpu_ns"]) / d["count"]
             metrics["user_ns/op"] = d["usage"][0] * 1000 / d["count"]
             metrics["system_ns/op"] = d["usage"][1] * 1000 / d["count"]
             metrics["switches"] = sum(d["usage"][2:])

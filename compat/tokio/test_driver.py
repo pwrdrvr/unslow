@@ -71,9 +71,10 @@ class DriverTests(unittest.TestCase):
                          variant="base" if a == "stock" else "candidate", flavor=driver.MODES[m],
                          source=driver.REV, binary_sha256=codes[a, m], client_sha256=codes["stock", "probe"],
                          case="relay", rate=1, lanes=1, smoke=False, p999=8, start_late_p99_ns=1,
-                         driver_cpu_ns=4, count=2, usage=[0]*4, user=0, sys=0, vol=0, invol=1)
+                         cpu_ns=6, driver_cpu_ns=4, count=2, usage=[0]*4, user=0, sys=0, vol=0, invol=1)
                     for r, _, _, a, m, p in driver.jobs("http", 0, 4)]
-            driver.verify(controls, "http", rows, 4)
+            groups = driver.verify(controls, "http", rows, 4)
+            self.assertTrue(all(g[0]["combined_cpu_ns/op"] == 5 for g in groups.values()))
             with self.assertRaises(ValueError):
                 driver.verify(controls, "http", rows[:-1], 4)
             with self.assertRaisesRegex(ValueError, "accounting"):

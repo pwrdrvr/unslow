@@ -102,6 +102,11 @@ coincided with p99 start lateness above 700 µs. The client and server
 use the same guest. This measures end-to-end exposure, including launch
 lateness. It cannot assign every late response to the server scheduler.
 
+Adding the client CPU clock to the server CPU clock gives a paired
+median reduction of 8.2% at 15,000 requests/s and 14.9% at 60,000.
+Combined CPU and p99 both fell in four of eight lower-rate pairs and
+three of eight higher-rate pairs.
+
 Against **Tokio shared** the Unslow shared server used more CPU per
 request on seven of eight workload medians, including +4.7% and +7.6%
 for the two ping settings and +44.4% for relay. Keep the same-shape
