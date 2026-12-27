@@ -17,8 +17,11 @@ work and added a separate high-concurrency comparison.
 
 [Intel results and replay](results/intel/README.md) give the direct
 pool comparisons, individual passes and a 16× longer echo follow-up.
-The [AMD results](results/amd/README.md) repeat those conditions on
-32 cores and add the proxy. The [follow-up protocol](FOLLOWUP.md)
+The [AMD results](results/amd/README.md) and
+[Graviton3 results](results/arm/README.md) repeat those conditions
+on 32 cores and add the proxy. On Arm the 32-worker pool saved
+about 27% combined CPU in longer echo trials but lost three quarters
+of the proxy throughput at 20 clients. The [follow-up protocol](FOLLOWUP.md)
 crosses runtime choice with worker counts, group keys for upstream
 sockets and an actual oha client built on each runtime.
 The [real oha client](results/intel-clients/README.md) on 32 Intel
@@ -82,6 +85,10 @@ loop hands connections off round-robin in the per-thread setups.
 Pingora makes its own assignment. `repeat4` and `pace32` use just T
 and U. `client32` changes the Hyper client, which differs from the
 [actual oha client comparison](../oha/README.md).
+
+The [longer transfers](TRANSFERS.md) repeat the upload and echo
+workloads with 128 lanes while giving both runtimes smaller pools on
+the same 32 CPUs.
 
 Except for `repeat4`, all non-proxy HTTP settings use 128 connections
 or 32 for the 1 MiB echo. The 64 KiB echo runs 8,192 exchanges,

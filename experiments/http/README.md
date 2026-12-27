@@ -43,6 +43,13 @@ The basket service with child tasks passed all four limits in 16/16
 pairs when the server could use all CPUs. Giving the service its own
 16 cores changed the throughput gains to +1% and −3%.
 
+**[32-core Graviton3 repeat](wide/results/arm/README.md)** · Across the
+two randomized sequences, longer echo used about 27% less combined
+CPU, delivered 34–37% more replies/s and halved p99. In the worst
+pair p99.9 grew to 3.55× the stock value. With a shared upstream
+pool, Pingora opened many more origin sockets at 128 clients and
+lost throughput.
+
 **The repeatable saving on the eight-vCPU Linux guest was server CPU for
 uploads.** With four server workers, changing the executor saved 15–17%
 of the web process CPU per successful 64 KiB upload in two runs using the

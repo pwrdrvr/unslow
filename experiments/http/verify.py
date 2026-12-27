@@ -147,6 +147,7 @@ def main():
     for name, revision, arch, cores, files in (
         ("intel", PRIMARY, "x86_64", 16, 9),
         ("amd", PRIMARY, "x86_64", 32, 11),
+        ("arm", PRIMARY, "aarch64", 32, 11),
         ("intel-followup", LAYOUTS, "x86_64", 16, 5),
         ("intel-proxy", PROXY, "x86_64", 16, 1),
         ("intel-clients", CLIENTS, "x86_64", 16, 2),
