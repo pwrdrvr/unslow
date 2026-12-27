@@ -49,6 +49,14 @@ time. A busy child can still delay another task or a timer. Use
 own thread if independent progress matters. A paused clock requires the
 caller-driven reactor and the `test-util` feature.
 
+Each adapter poll dispatches at most one Unslow task. When a child wakes
+itself, it returns to the FIFO. If no other work is ready, the adapter
+yields to Tokio immediately. Otherwise it allows up to one more dispatch
+per job already ready before explicitly yielding. New work cannot extend
+that limit. The hot slot can still change the order, and Tokio can check
+I/O sooner under its normal event interval. See the [caller reactor
+measurements](../compat/tokio/TURNS.md).
+
 ## From admission to completion
 
 1. External roots start round-robin. During `Runtime::block_on`, a caller

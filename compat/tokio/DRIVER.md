@@ -68,7 +68,9 @@ For TCP the separate process medians for user time fell from 1,608 to
 523,079 to 45.5. For yield the extra cost includes a rise in system
 time from 3.5 to 62.5 ms despite very few context switches. The
 current-thread implementation at this revision defers the entire
-adapter when a child self-wakes. CPU-only chains have little opportunity
+adapter when a child self-wakes. A [subsequent experiment](TURNS.md)
+retains the immediate yield for an otherwise empty lane and bounds
+the extra dispatches when several children are ready. CPU-only chains have little opportunity
 to amortize the extra layer between Tokio and Unslow.
 
 [Probe comparisons](results/driver/probes.csv) ·

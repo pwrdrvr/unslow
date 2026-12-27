@@ -99,7 +99,11 @@ pub(crate) enum Turn {
 // Tokio core must never independently poll a task while that core is
 // about to advance time. The adapter owns no user futures across turns.
 #[cfg(feature = "tokio")]
-pub(crate) fn clock_turn(core: &Weak<super::Core>, cx: &mut Context<'_>) -> Poll<Turn> {
+pub(crate) fn clock_turn(
+    core: &Weak<super::Core>,
+    cx: &mut Context<'_>,
+    remaining: &mut Option<usize>,
+) -> Poll<Turn> {
     let Some(core) = core.upgrade() else {
         return Poll::Ready(Turn::Stop);
     };
@@ -109,6 +113,7 @@ pub(crate) fn clock_turn(core: &Weak<super::Core>, cx: &mut Context<'_>) -> Poll
     let mut q = lock(&lane.queue);
     q.workers[0].thread = Some(std::thread::current().id());
     let Some(ready) = lane.caller_next(&mut q) else {
+        *remaining = None;
         q.workers[0].finish();
         // caller_next armed the inbox while holding the queue lock.
         // An injector must acquire this lock after releasing its inbox
@@ -132,10 +137,23 @@ pub(crate) fn clock_turn(core: &Weak<super::Core>, cx: &mut Context<'_>) -> Poll
         }
         return Poll::Ready(Turn::Stop);
     }
-    let defer = yielded.is_some();
-    lock(&lane.queue).finish_turn(yielded);
-    if defer {
-        return Poll::Ready(Turn::Yield);
+    let mut q = lock(&lane.queue);
+    // A self-wake goes to the back of the lane. Allow at most as many
+    // additional dispatches as there are other jobs ready right now
+    // before deferring the adapter. A hot wake can change their order.
+    // Later arrivals cannot extend the limit. Tokio can still check the
+    // reactor earlier at its configured event interval.
+    if yielded.is_some() && remaining.is_none() {
+        *remaining = Some(q.depth());
+    }
+    q.finish_turn(yielded);
+    drop(q);
+    if let Some(left) = remaining {
+        if *left == 0 {
+            *remaining = None;
+            return Poll::Ready(Turn::Yield);
+        }
+        *left -= 1;
     }
     // Give Tokio a runnable task until we observe an empty lane. The
     // first empty turn parks without another wake or a polling timer.

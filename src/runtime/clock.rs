@@ -53,8 +53,9 @@ impl Builder {
         // its own parked waker. Only upgrade for the duration of a turn.
         let weak = Arc::downgrade(&core);
         let adapter = async move {
+            let mut remaining = None;
             while let current_thread::Turn::Yield =
-                poll_fn(|cx| current_thread::clock_turn(&weak, cx)).await
+                poll_fn(|cx| current_thread::clock_turn(&weak, cx, &mut remaining)).await
             {
                 // Publish a self-woken child before yielding to the reactor.
                 // A woken caller can return and leave that job for its successor.
