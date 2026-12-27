@@ -24,7 +24,10 @@ def cases(seed, smoke=False):
         for name in orders.shuffle(run.CASES, seed, block, "routes"):
             route, size, n, _ = run.CASES[name]
             lanes = 32 if name == "large" else 128
-            jobs = 4 * lanes if smoke else (n if name == "large" else 32768)
+            # Each oha task claims the next request from a shared counter.
+            # With 4 * lanes jobs the first tasks can exhaust the counter
+            # before all lanes connect. Smoke runs only the first block.
+            jobs = n if name == "large" else 32768
             for position, label in enumerate(orders.order(LABELS, seed, block, name)):
                 yield dict(
                     seed=seed,
@@ -91,9 +94,14 @@ def collect(path, seed, smoke):
             row = dict(
                 result, machine=machine, binaries={"oha": programs[label], "application": web}
             )
-            validate(row, spec, programs)
             out.write(json.dumps(row, separators=(",", ":"), sort_keys=True) + "\n")
             out.flush()
+            try:
+                validate(row, spec, programs)
+            except ValueError:
+                web = row["web"]
+                print("failed validation", spec, web, flush=True)
+                raise
     check()
 
 

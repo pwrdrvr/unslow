@@ -129,3 +129,15 @@ class FurtherChecks(unittest.TestCase):
                 )
             with self.assertRaises(ValueError):
                 client.groups(rows + [rows[0]])
+
+    def test_actual_client_smoke_keeps_full_requests_and_lane_counts(self):
+        for seed in client.SEEDS:
+            smoke = list(client.cases(seed, smoke=True))
+            regular = [s for s in client.cases(seed) if s["block"] == 0]
+            self.assertEqual(len(smoke), 24)
+            self.assertEqual(smoke, [dict(s, smoke=True) for s in regular])
+            for s in smoke:
+                self.assertEqual(
+                    (s["jobs"], s["lanes"]),
+                    (1024, 32) if s["case"] == "large" else (32768, 128),
+                )

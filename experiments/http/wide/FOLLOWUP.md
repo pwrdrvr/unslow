@@ -37,6 +37,13 @@ Intel run. It is a separate collection from those [initial data](results/intel).
   comparison is independent of using the published oha release to
   drive different servers. It uses 32,768 requests per route or
   1,024 for the 1 MiB echo, with 128 connections or 32 respectively.
+  The preflight runs one whole block at these same request counts.
+  In oha 1.5.0 the HTTP/1 tasks share a request counter. At 512
+  requests, a 128-lane smoke test exhausted that counter before all
+  tasks opened sockets. The measured runs still require exactly one
+  accepted socket per requested lane. Failed validation stops collection
+  and leaves the last record for diagnosis. Replay requires the complete
+  plan and rechecks every record.
 
 Two independently randomized eight-block sequences run per study.
 Seeds 261227325 and 261227326 cross the placement options, 261227327 and
