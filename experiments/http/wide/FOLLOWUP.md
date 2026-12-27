@@ -45,6 +45,33 @@ Intel run. It is a separate collection from those [initial data](results/intel).
   and leaves the last record for diagnosis. Replay requires the complete
   plan and rechecks every record.
 
+## Choosing the fastest width on a different order
+
+For the [Intel server](results/intel-followup/README.md) and
+[Pingora](results/intel-proxy/README.md) runs we added a second
+analysis after collection. Choose each runtime's fastest pool
+by median replies per second on one seed, then compare only those
+choices in the other seed. Swap roles. The same rule selects between
+one pool and one current-thread runtime per worker in the separate
+placement experiment. Never select across experiments.
+
+| Application | Choices in both directions | Total CPU per reply | Throughput | Pairs passing all four limits |
+|---|---|---:|---:|---:|
+| Echo, pool width | 8 workers each | −0.5 / −1.0% | −3.2 / −1.3% | 0/16 |
+| Basket with eight children, pool width | 16 workers each | −22.0 / −21.4% | +22.1 / +20.5% | 16/16 |
+| Echo, placement | Stock event loops vs Unslow pool | −0.1 / −1.3% | +2.8 / +1.5% | 0/16 |
+| Basket, placement | Event loops for both | +11.9 / +11.9% | +10.6 / −0.7% | 0/16 |
+| Pingora, per-client upstream keys | 16 workers each | −26.5 / −27.2% | +1.7 / +6.5% | 7/16 |
+| Pingora, shared upstream key | Stock 16 vs Unslow 16 or 8 | −19.8 / −27.7% | −1.2 / −7.1% | 2/16 |
+
+These are ratios of medians, first using the lower seed to choose,
+then the higher seed. The [full table](results/held-out.csv) also
+gives medians of paired changes and both tail limits. Each sweep used
+two orders on one machine. The swapped comparisons reuse those data.
+Run `python3 -B -m wide.holdout --check` from `experiments/http`.
+
+## Scheduling and replay
+
 Two independently randomized eight-block sequences run per study.
 Seeds 261227325 and 261227326 cross the placement options, 261227327 and
 261227328 compare the real clients, and 261227329 and 261227330 control

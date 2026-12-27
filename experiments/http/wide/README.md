@@ -5,6 +5,11 @@ the initial result. At the same 32-vCPU allowance, a smaller stock
 pool could beat the 32-worker Unslow server on echo. The basket
 service and Pingora proxy showed separate gains under load.
 
+The [second Pingora study](results/intel-proxy/README.md) crosses
+worker counts with two policies for the upstream pool. Compare
+[configurations chosen on another launch order](FOLLOWUP.md#choosing-the-fastest-width-on-a-different-order)
+to distinguish tuning effects from a change in executor.
+
 The primary question is whether a result survives a change in machine
 size and launch order. The [smaller study](../README.md) had four HTTP
 workers, three client CPUs and one CPU for prices. We kept its useful

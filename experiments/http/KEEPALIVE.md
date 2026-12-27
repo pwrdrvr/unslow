@@ -1,5 +1,19 @@
 # HTTP/1.1 connection audit
 
+**Client lanes are requests for concurrency.** A 512-request check
+of oha 1.5.0 on 32 CPUs produced only 74 and 107 accepted sockets
+for two builds configured for 128 lanes. We excluded that preflight
+from timing. With 32,768 requests, the [four builds](wide/results/intel-proxy/oha-lanes.csv)
+each used 128 sockets, with at least 150 requests per socket. The
+measured direct runs require the full socket count for every launch.
+
+**Proxy pools have separate lifetimes.** In the [proxy width study](wide/results/intel-proxy/README.md),
+125 of 128 launches with a per-client pool key kept one socket per
+client to the origin. Three each opened one extra. The shared pool
+opened 1,138 during measurement over 128 launches, even though its
+total number of origin sockets including warmup was slightly below
+the number of client sockets.
+
 The [subsequent Intel run](wide/results/intel-followup/README.md)
 recorded per-connection counts in both direct and proxied traffic.
 The direct server confirmed reuse on all 40,960 sockets across

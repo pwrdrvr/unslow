@@ -6,6 +6,17 @@ counts, fixed workloads, orders, comparisons and the
 [worker-count chart](wide/results/intel-followup/echo-width.svg).
 This takes Python 3.11+ and uses only local data.
 
+**[How much survives tuning both runtimes?](wide/FOLLOWUP.md#choosing-the-fastest-width-on-a-different-order)**
+On a 32-vCPU Intel guest, choosing the fastest pool on one order
+seed and evaluating it on the other gave 16 workers for the basket
+service with child tasks. Compared with Tokio, Unslow used 21–22%
+less combined CPU per reply and served 21–22% more requests/s.
+For echo, both picked eight workers and the throughput advantage
+disappeared. [Pingora with per-client upstream keys](wide/results/intel-proxy/README.md)
+used about 27% less combined CPU at 16 workers, with a smaller
+throughput gain. Changing how applications assign connections can
+reverse these results.
+
 **[Check worker count first](wide/results/intel-followup/README.md).**
 Eight stock Tokio workers used less combined CPU than 32 Unslow workers
 on the same 32 Intel vCPUs in all 16 echo pairs. The proxy and basket
