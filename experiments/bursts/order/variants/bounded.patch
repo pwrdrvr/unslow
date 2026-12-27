@@ -1,0 +1,41 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -867,6 +867,12 @@
+             || (!dst.received && dst.leased(now, self.config.cooldown))
+         {
+             return false;
++        }
++        // Offer the newest complete block while the same producer
++        // is filling a measured group. The oldest children remain local.
++        if src.keep_prefix(now, self.config.stall) {
++            debug_assert!(chunk < src.fifo.len() && chunk <= 256);
++            src.fifo.rotate_right(chunk);
+         }
+         Balancer::send(src, target, &mut dst, Reason::Overload, chunk, now);
+         true
+--- a/src/scheduler/burst.rs
++++ b/src/scheduler/burst.rs
+@@ -346,6 +346,23 @@
+ }
+
+ impl Queue {
++    // Restrict this choice to a repeat of the measured prefix.
++    // Once the producer has outgrown the group or could be stalled,
++    // keep sending the oldest tasks. No enqueue or wake is delayed.
++    pub(super) fn keep_prefix(&self, now: Instant, stall: Duration) -> bool {
++        let turn = self.stats.polls;
++        !self.fifo_only
++            && self.burst.check_turn == turn
++            && self.burst.producer == turn
++            && self.wide.poll == turn
++            && self.stats.nested_spawns.wrapping_sub(self.burst.before) == self.wide.peak as u64
++            && self.burst.previous.as_ref().is_some_and(|prev| {
++                prev.service == Service::Ordinary
++                    && prev.width >= self.wide.peak
++                    && now.saturating_duration_since(prev.at) < stall.min(HISTORY)
++            })
++    }
++
+     fn refill(&mut self, dst: &mut Self, invitation: Invitation, now: Instant) {
+         if self.closed
+             || self.burst.generation != invitation.generation

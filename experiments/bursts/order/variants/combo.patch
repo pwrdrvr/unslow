@@ -1,0 +1,88 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -845,7 +845,20 @@
+     fn offer(&self, src: &mut Queue) {
+         let depth = src.depth();
+         let chunk = src.wide.observe(src.stats.polls, depth, self.lanes.len());
+-        if depth >= chunk + 64 && self.offer_chunk(src, chunk) {
++        if depth < chunk + 32 {
++            return;
++        }
++        let balance = self.config.owners >= 4
++            && chunk < 256
++            && src.repeat_wide(self.config.owners, self.config.stall);
++        let (chunk, reserve) = if balance && src.wide.sent == 0 {
++            (chunk + 32, 32)
++        } else if balance {
++            (chunk, 32)
++        } else {
++            (chunk, 64)
++        };
++        if depth >= chunk + reserve && self.offer_chunk(src, chunk) {
+             src.wide.sent += chunk;
+         }
+     }
+@@ -868,7 +881,12 @@
+         {
+             return false;
+         }
++        let reorder = dst.depth() == 0 && src.measured_siblings(now, self.config.stall);
+         Balancer::send(src, target, &mut dst, Reason::Overload, chunk, now);
++        if reorder {
++            debug_assert_eq!(dst.fifo.len(), chunk);
++            dst.fifo.make_contiguous()[1..].reverse();
++        }
+         true
+     }
+
+--- a/src/scheduler/burst.rs
++++ b/src/scheduler/burst.rs
+@@ -127,7 +127,9 @@
+         {
+             q.burst.check_turn = turn;
+         }
+-        if depth >= 2 * BLOCK && (depth.is_multiple_of(32) || depth == self.group_limit() + 1) {
++        if (depth >= 2 * BLOCK && (depth.is_multiple_of(32) || depth == self.group_limit() + 1))
++            || (depth == BLOCK + BLOCK / 2 && q.wide.poll == turn && q.wide.sent > 0)
++        {
+             self.at_watermark(q, depth, turn);
+         }
+     }
+@@ -189,6 +191,9 @@
+             || (sent == 0 && self.watch.available.load(Relaxed) == usize::MAX)
+         {
+             return;
++        }
++        if sent != 0 {
++            src.wide.peak = width;
+         }
+         src.burst.generation = turn;
+         src.burst.remaining = if sent == 0 { src.fifo.len() } else { 0 };
+@@ -346,6 +351,27 @@
+ }
+
+ impl Queue {
++    pub(super) fn repeat_wide(&self, owners: usize, stall: Duration) -> bool {
++        self.burst
++            .previous
++            .as_ref()
++            .is_some_and(|p| p.width >= BLOCK * owners)
++            && self.measured_siblings(Instant::now(), stall)
++    }
++    pub(super) fn measured_siblings(&self, now: Instant, stall: Duration) -> bool {
++        let turn = self.stats.polls;
++        !self.fifo_only
++            && self.burst.check_turn == turn
++            && self.burst.producer == turn
++            && self.wide.poll == turn
++            && self.stats.nested_spawns.wrapping_sub(self.burst.before) == self.wide.peak as u64
++            && self.burst.previous.as_ref().is_some_and(|prev| {
++                prev.service == Service::Ordinary
++                    && prev.width >= self.wide.peak
++                    && now.saturating_duration_since(prev.at) < stall.min(HISTORY)
++            })
++    }
++
+     fn refill(&mut self, dst: &mut Self, invitation: Invitation, now: Instant) {
+         if self.closed
+             || self.burst.generation != invitation.generation

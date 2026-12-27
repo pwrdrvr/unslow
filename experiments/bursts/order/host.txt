@@ -1,0 +1,18 @@
+Linux 7.0.0-44-generic x86_64
+Architecture:                            x86_64
+CPU(s):                                  8
+Model name:                              AMD EPYC
+Thread(s) per core:                      1
+Core(s) per socket:                      8
+Socket(s):                               1
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+binary: rustc
+commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
+commit-date: 2026-07-14
+host: x86_64-unknown-linux-gnu
+release: 1.97.1
+LLVM version: 22.1.6
+cargo 1.97.1 (c980f4866 2026-06-30)
+Python 3.12.3
+GNU objdump (GNU Binutils for Ubuntu) 2.42
+strace -- version 6.8

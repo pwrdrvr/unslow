@@ -1,0 +1,94 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -221,6 +221,7 @@
+     }
+
+     fn requeue(&mut self, task: Job, placed: usize) {
++        self.burst.waiter = None;
+         // At the handoff limit the next turn belongs to the FIFO. If
+         // it was empty, don't let a fresh self-wake take that turn ahead
+         // of the only other runnable task. Preserve older FIFO work.
+@@ -463,6 +464,7 @@
+         // A hot wake can overtake the root before its first poll.
+         let isolated_root = q.received && batch.len() == 1 && q.depth() == 0;
+         let placed = (self.id + self.stride * q.driver) as u32;
++        q.burst.waiter = None;
+         q.stats.spawns += batch.len() as u64;
+         for task in batch.drain(..) {
+             q.push(
+@@ -527,7 +529,14 @@
+             q.response(wake, task.id());
+         }
+         let placed = self.id + self.stride * q.driver;
+-        if crate::context::on_worker(self.core.as_ptr()) {
++        let from_worker = crate::context::on_worker(self.core.as_ptr());
++        let join = q.burst.waiter.take().is_some_and(|id| {
++            wake && from_worker
++                && task.id() == id
++                && q.depth() <= 256
++                && q.stats.polls.wrapping_sub(q.wide.poll) < q.wide.peak as u64
++        });
++        if from_worker {
+             let driver = q.driver;
+             q.workers[driver].scheduled += 1;
+         } else {
+@@ -541,7 +550,7 @@
+                 moved: None,
+                 isolated_root: false,
+             },
+-            true,
++            !join,
+         );
+         #[cfg(feature = "tokio")]
+         if let Some(batch) = &q.io {
+@@ -868,7 +877,11 @@
+         {
+             return false;
+         }
++        let wave = src.measured_siblings(now, self.config.stall);
+         Balancer::send(src, target, &mut dst, Reason::Overload, chunk, now);
++        if wave {
++            src.burst.waiter = task::current();
++        }
+         true
+     }
+
+--- a/src/scheduler/burst.rs
++++ b/src/scheduler/burst.rs
+@@ -56,6 +56,7 @@
+ pub(super) struct Burst {
+     producer: u64,
+     before: u64,
++    pub waiter: Option<std::num::NonZeroU64>,
+     pub external_turn: Option<u64>,
+     pub check_turn: u64,
+     pub invitation: Option<Invitation>,
+@@ -71,6 +72,7 @@
+     pub fn invalidate(&mut self) {
+         self.invitation = None;
+         self.external_turn = None;
++        self.waiter = None;
+         self.check_turn = 0;
+         self.remaining = 0;
+         self.sample = None;
+@@ -346,6 +348,20 @@
+ }
+
+ impl Queue {
++    pub(super) fn measured_siblings(&self, now: Instant, stall: Duration) -> bool {
++        let turn = self.stats.polls;
++        !self.fifo_only
++            && self.burst.check_turn == turn
++            && self.burst.producer == turn
++            && self.wide.poll == turn
++            && self.stats.nested_spawns.wrapping_sub(self.burst.before) == self.wide.peak as u64
++            && self.burst.previous.as_ref().is_some_and(|prev| {
++                prev.service == Service::Ordinary
++                    && prev.width >= self.wide.peak
++                    && now.saturating_duration_since(prev.at) < stall.min(HISTORY)
++            })
++    }
++
+     fn refill(&mut self, dst: &mut Self, invitation: Invitation, now: Instant) {
+         if self.closed
+             || self.burst.generation != invitation.generation

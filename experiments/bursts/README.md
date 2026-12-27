@@ -16,6 +16,10 @@ separate the original sharing change from the fix
 for the first request after another group. The [current policy](../../docs/runtime.md)
 can differ from both revisions.
 
+The [transfer order study](order/README.md) separates work done by the
+producer from work done by its helpers. Nine changes to placement and
+wake priority stayed experimental after testing different join orders.
+
 ## First comparison
 
 [All Linux medians and paired directions](linux.md) come from

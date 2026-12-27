@@ -1,0 +1,38 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -868,7 +868,12 @@
+         {
+             return false;
+         }
++        let reorder = dst.depth() == 0 && src.measured_siblings(now, self.config.stall);
+         Balancer::send(src, target, &mut dst, Reason::Overload, chunk, now);
++        if reorder {
++            debug_assert_eq!(dst.fifo.len(), chunk);
++            dst.fifo.make_contiguous().reverse();
++        }
+         true
+     }
+
+--- a/src/scheduler/burst.rs
++++ b/src/scheduler/burst.rs
+@@ -346,6 +346,20 @@
+ }
+
+ impl Queue {
++    pub(super) fn measured_siblings(&self, now: Instant, stall: Duration) -> bool {
++        let turn = self.stats.polls;
++        !self.fifo_only
++            && self.burst.check_turn == turn
++            && self.burst.producer == turn
++            && self.wide.poll == turn
++            && self.stats.nested_spawns.wrapping_sub(self.burst.before) == self.wide.peak as u64
++            && self.burst.previous.as_ref().is_some_and(|prev| {
++                prev.service == Service::Ordinary
++                    && prev.width >= self.wide.peak
++                    && now.saturating_duration_since(prev.at) < stall.min(HISTORY)
++            })
++    }
++
+     fn refill(&mut self, dst: &mut Self, invitation: Invitation, now: Instant) {
+         if self.closed
+             || self.burst.generation != invitation.generation

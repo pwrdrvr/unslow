@@ -1,0 +1,76 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -842,15 +842,15 @@
+     }
+
+     #[cold]
+-    fn offer(&self, src: &mut Queue) {
++    fn offer(&self, src: &mut Queue, keep: bool) {
+         let depth = src.depth();
+         let chunk = src.wide.observe(src.stats.polls, depth, self.lanes.len());
+-        if depth >= chunk + 64 && self.offer_chunk(src, chunk) {
++        if depth >= chunk + 64 && self.offer_chunk(src, chunk, keep) {
+             src.wide.sent += chunk;
+         }
+     }
+
+-    fn offer_chunk(&self, src: &mut Queue, chunk: usize) -> bool {
++    fn offer_chunk(&self, src: &mut Queue, chunk: usize, keep: bool) -> bool {
+         let Some(target) = self.lanes.get(self.watch.available.load(Relaxed)) else {
+             return false;
+         };
+@@ -868,7 +868,14 @@
+         {
+             return false;
+         }
++        if keep {
++            debug_assert!(src.fifo.len() > chunk && chunk <= 256);
++            src.fifo.rotate_left(1);
++        }
+         Balancer::send(src, target, &mut dst, Reason::Overload, chunk, now);
++        if keep {
++            src.fifo.rotate_right(1);
++        }
+         true
+     }
+
+--- a/src/scheduler/burst.rs
++++ b/src/scheduler/burst.rs
+@@ -149,17 +149,19 @@
+             if depth < prev.cheap_reserve(limit) + BLOCK {
+                 return;
+             }
+-            self.offer(q);
++            self.offer(q, false);
+         } else if fresh && depth > limit {
+             self.distribute(q, Distribution::Blocks, Instant::now());
+-        } else if !fresh
+-            || q.burst.previous.as_ref().is_some_and(|prev| {
+-                prev.service == Service::Ordinary
+-                    && prev.width >= 2 * BLOCK
+-                    && prev.at.elapsed() <= HISTORY
+-            })
+-        {
+-            self.offer(q);
++        } else {
++            let measured = same_producer
++                && q.burst.previous.as_ref().is_some_and(|prev| {
++                    prev.service == Service::Ordinary
++                        && prev.width >= 2 * BLOCK
++                        && prev.at.elapsed() <= HISTORY
++                });
++            if !fresh || measured {
++                self.offer(q, measured);
++            }
+         }
+         // Keep measuring after a split, without reoffering that prefix.
+         if same_producer && q.wide.poll == turn && q.wide.sent != 0 {
+@@ -250,7 +252,7 @@
+                 // newer arrivals could extend the apparent queue depth.
+                 let blocks = (src.burst.remaining / BLOCK).min(MAX_HELPERS);
+                 for _ in 0..blocks {
+-                    if !self.offer_chunk(src, BLOCK) || src.depth() < 2 * BLOCK {
++                    if !self.offer_chunk(src, BLOCK, false) || src.depth() < 2 * BLOCK {
+                         break;
+                     }
+                 }
