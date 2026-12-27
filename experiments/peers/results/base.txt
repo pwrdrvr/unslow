@@ -1,0 +1,8 @@
+running 3 tests
+test a_sender_can_block_on_the_next_reply_after_a_reunion ... peer at home on 0/32 replies, before blocking: false
+ok
+test repeated_wakes_from_one_blocking_poll_still_make_progress ... observed 0 returns behind a single blocked poll
+ok
+test same_worker_index_in_another_runtime_is_not_home ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
