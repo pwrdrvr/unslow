@@ -1,0 +1,51 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -323,0 +324,2 @@
++    empty_checks: u64,
++    rechecks: u64,
+@@ -338,0 +341 @@
++    threshold: u32,
+@@ -348,0 +352,2 @@
++                empty_checks: 0,
++                rechecks: 0,
+@@ -352,0 +358 @@
++            threshold: std::env::var("UNSLOW_STUDY_THRESHOLD").map_or(8, |t| t.parse().unwrap()),
+@@ -383,0 +390 @@
++            idle.rechecks += 1;
+@@ -1142 +1149 @@
+-        let mut quiet = true;
++        let mut quiet = core.watch.threshold != 0;
+@@ -1174 +1181,2 @@
+-            quiet &= stalled
++            quiet = quiet
++                && stalled
+@@ -1177 +1185 @@
+-                    >= config.stall.saturating_mul(8);
++                    >= config.stall.saturating_mul(core.watch.threshold);
+@@ -1390,0 +1399,3 @@
++                if quiet {
++                    idle.empty_checks += 1;
++                }
+@@ -1462,0 +1474,9 @@
++
++impl crate::runtime::Handle {
++    #[doc(hidden)]
++    pub fn inspection_counts(&self) -> (u32, u64, u64) {
++        let watch = &self.core.watch;
++        let idle = lock(&watch.idle);
++        (watch.threshold, idle.empty_checks, idle.rechecks)
++    }
++}
+--- a/examples/coordinator.rs
++++ b/examples/coordinator.rs
+@@ -54 +54 @@
+-
++    let (threshold, armed0, recalled0) = rt.handle().inspection_counts();
+@@ -94 +94,3 @@
+-
++    let (_, armed1, recalled1) = rt.handle().inspection_counts();
++    let arms = armed1 - armed0;
++    let recalls = recalled1 - recalled0;
+@@ -117 +119 @@
+-        "{shape},{n},{mult},{jobs},{checksum},{wall},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{durations}",
++        "{shape},{n},{mult},{jobs},{checksum},{wall},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{durations},{threshold},{armed0},{recalled0},{arms},{recalls}",

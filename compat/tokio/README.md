@@ -33,6 +33,12 @@ in the [replay](../../experiments/rescue/final-tests.jsonl.gz) matched the
 earlier Unslow runs. Run `python3 -B experiments/rescue/verify.py` to
 check these records alongside the progress measurements.
 
+At `454db4c`, with [live counters](counts/README.md) and
+[coordinator parking](../../experiments/coordinator/README.md) together,
+the seven identity controls passed and all 1,557 outcomes again matched
+individually. The [combined record](../../experiments/coordinator/combined.jsonl.gz)
+includes the two timeouts and 12 failed assertions.
+
 The [fixed input inventory](sources.sha256) covers 401 files from
 `perf/mt-regression-suite` at `50f229db936b630c423c5fb2b7facf7d5772fe31`.
 It includes the full set of top-level scheduler clients and integration
