@@ -6,6 +6,15 @@ crates.io Tokio 1.55.0. Twelve assertions failed and two cases timed out
 on Unslow. Every discovered case started. This is evidence for switching
 many applications by changing their manifest, with real exceptions.
 
+At `bf21eb7`, after changing external placement and peer recovery, we
+reran all 197 test programs on Unslow on Linux x86-64 with Rust 1.97.1.
+All seven runtime identity checks passed. Each named test had the same
+outcome as in the original comparison, including the same 14 exceptions.
+The stock records come from the original run. To compare the
+[new records](results/peer-admission.jsonl.gz) by target and test name, run
+`python3 -B compat/tokio/turns.py check-tests --data compat/tokio/results/peer-admission.jsonl.gz`
+from the repository root.
+
 The [fixed input inventory](sources.sha256) covers 401 files from
 `perf/mt-regression-suite` at `50f229db936b630c423c5fb2b7facf7d5772fe31`.
 It includes the full set of top-level scheduler clients and integration

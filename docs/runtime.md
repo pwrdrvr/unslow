@@ -319,9 +319,9 @@ worker ID, but still cannot call `block_on`. Dropping the guard restores
 the previous contexts, including during unwinding.
 
 Synchronous entry has no poll boundary. External spawns made under a
-long-lived guard continue to cycle among owners. Only a root polled by
-`Runtime::block_on` or `Handle::block_on` can group successive external
-submissions into a burst.
+long-lived guard continue to cycle among owners. A root polled by
+`Runtime::block_on` or `Handle::block_on` uses the poll boundary for
+grouping. Unentered producers use the pending inbox observations above.
 
 `task::spawn_blocking`, `Runtime::spawn_blocking` and `Handle::spawn_blocking`
 use a Tokio blocking pool, created on first use for a pool without a driver.
