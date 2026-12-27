@@ -27,6 +27,25 @@ class Platform(unittest.TestCase):
                     self.assertLessEqual(s["unanimous"], s["win"])
                     self.assertLessEqual(s["win"], s["favorable"])
 
+    def test_changed_mask_in_otherwise_valid_width_control(self):
+        folder = audit.HERE / "results" / "arm"
+        groups = waves.read(folder / "waves.csv")
+        for cell, rows in groups.items():
+            for row in rows:
+                row["mask"] = ",".join(str(i+1) for i in range(cell[0]))
+        with self.assertRaisesRegex(ValueError, "placement"):
+            audit.controls_identity(folder, "waves", groups)
+
+    def test_rejects_reversed_default_and_experimental_binaries(self):
+        folder = audit.HERE / "results" / "arm"
+        groups = waves.read(folder / "waves.csv")
+        path = folder / "waves.txt"
+        read = type(path).read_text
+        reverse = "\n".join(reversed(path.read_text().splitlines()))
+        with patch.object(type(path), "read_text", lambda p: reverse if p == path else read(p)):
+            with self.assertRaisesRegex(ValueError, "default executable"):
+                audit.controls_identity(folder, "waves", groups)
+
     def test_complete_order_removed(self):
         truncated = audit.read(INTEL / "all.csv")[:-63]
         with patch.object(audit, "read", return_value=truncated):

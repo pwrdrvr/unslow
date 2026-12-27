@@ -33,6 +33,9 @@ The [processor comparison](experiments/platform/README.md) retests external
 submission and peer recovery together. On an Intel Xeon 8488C, each pool cleared the CPU,
 throughput and latency thresholds in 10 of 21 pinned settings. Both
 won the four- and eight-core chain tests. Both lost at one core.
+[Graviton3](experiments/platform/ARM.md) repeated those chain results. It
+also kept the same injection rate from four to eight cores, where the
+Intel run had a large slowdown.
 
 For a single cooperative I/O worker, [driving the reactor on the
 caller](experiments/caller/README.md) reduced CPU and tail latency in

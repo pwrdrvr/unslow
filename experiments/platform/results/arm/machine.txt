@@ -1,0 +1,46 @@
+7f43ac7b6494731d02f3188e42fee92e90880fa7
+0d2741400cc1c0da557cff2ebde2a12e4c2c1458
+bf21eb79e9729d6decc4035cd8683afb93454c68
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: aarch64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+Python 3.12.3
+Linux 7.0.0-1021-aws aarch64
+Ubuntu 24.04.5 LTS
+Architecture:                            aarch64
+CPU(s):                                  16
+Vendor ID:                               ARM
+Model name:                              Neoverse-V1
+Thread(s) per core:                      1
+Core(s) per socket:                      16
+Socket(s):                               1
+L1d cache:                               1 MiB (16 instances)
+L1i cache:                               1 MiB (16 instances)
+L2 cache:                                16 MiB (16 instances)
+L3 cache:                                32 MiB (1 instance)
+NUMA node(s):                            1
+0,0,0,0
+1,1,0,0
+2,2,0,0
+3,3,0,0
+4,4,0,0
+5,5,0,0
+6,6,0,0
+7,7,0,0
+8,8,0,0
+9,9,0,0
+10,10,0,0
+11,11,0,0
+12,12,0,0
+13,13,0,0
+14,14,0,0
+15,15,0,0
+Cpus_allowed_list:	0-15
+9a53899cdfed39acc5ba424f0cb3e4e3ac1bce24af81b3edebbd6a5a9fe87f78  target/platform/bin/compare
+d747689f79ba2857cfeca5ac2bae99802f5acda3e71ad9f738928a07e92cc858  target/platform/bin/rescue
+676ce3d384c332171af7a19d74031c54f2eeb55ab9a66a1b7541814da3f4f9cd  target/platform/bin/calibrate

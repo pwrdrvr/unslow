@@ -22,9 +22,12 @@ import pairs
 import recovery
 import results
 import lab
+import intervals
+import waves
 
 HOSTS = {"intel": ("x86_64", 32), "arm": ("aarch64", 16), "amd": ("x86_64", 16)}
-PUBLISHED = ["intel"]
+PUBLISHED = ["intel", "arm"]
+EXTRA = {"arm": ("waves", "intervals")}
 RELEASES = ["7f43ac7b6494731d02f3188e42fee92e90880fa7",
             "0d2741400cc1c0da557cff2ebde2a12e4c2c1458",
             "bf21eb79e9729d6decc4035cd8683afb93454c68"]
@@ -69,6 +72,23 @@ def topology(host, folder):
             "release tests")
     require(len(suites) == 24 and sum(int(x.split()[3]) for x in suites) == 146, "partial tests")
     return lines[3].split()[1]
+
+
+def controls_identity(folder, study, groups):
+    masks = dict(line.split() for line in (folder / "affinity.txt").read_text().splitlines())
+    for cell, records in groups.items():
+        require(all(r["mask"] == masks[str(cell[0])] for r in records),
+                "control placement differs from the main comparison")
+    files = (folder / (study + ".txt")).read_text().splitlines()
+    fingerprints = [line.split()[0] for line in files]
+    count = 2 if study == "waves" else 1
+    require(len(files) == len(set(fingerprints)) == count and
+            all(re.fullmatch(r"[a-f0-9]{64}  target/[^ ]+", line) for line in files),
+            "control binaries")
+    if study == "waves":
+        original, = (line.split()[0] for line in (folder / "machine.txt").read_text().splitlines()
+                     if line.endswith("  target/platform/bin/compare"))
+        require(fingerprints[0] == original, "different default executable in width control")
 
 
 def controls(folder):
@@ -245,6 +265,9 @@ def analyze(folder, host, view):
     version = topology(host, folder)
     controls(folder)
     peers = supplemental(folder)
+    for study in EXTRA.get(host, ()):
+        module = {"waves": waves, "intervals": intervals}[study]
+        controls_identity(folder, study, module.read(folder / (study + ".csv")))
     if host == "amd":
         lab.read(folder/"revisions.jsonl")
     code = list(assembly(folder))

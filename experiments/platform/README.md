@@ -6,8 +6,10 @@ of 1, 4 and 8. The runtime and control share a release executable,
 job IDs, useful work, checksum oracles and process accounting. The
 [host report for Intel Xeon 8488C](INTEL.md) includes losses, the
 effect of reserves and a sharp change in latency when one external
-producer went from four to eight workers. Results stay separate by
-processor, compiler and placement.
+producer went from four to eight workers. [Graviton3](ARM.md) kept
+roughly the same injection rate at both widths. It also had a clear
+eight-owner yield win for U4 over U1 on pinned cores. Results stay
+separate by processor, compiler and placement.
 
 ## How to read the results
 
@@ -53,6 +55,10 @@ processor, compiler and placement.
 | `changes.csv` | 504 | Both pool sizes, open, alternating AB/BA, `0d27414` against `bf21eb7` |
 | `requests.csv` | 414 | One external caller, 23 settings, same two versions plus Tokio, six orders |
 | `peers.csv` | 162 | Forced split and negative controls, earlier release, recovery disabled and enabled |
+
+Graviton3 also has the 432 width and 144 interval control launches
+described below. Their replay checks all input counts, masks, order and
+the width control's default binary hash against the main run.
 
 A process can produce several lane rows in `peers.csv`. Count its usage
 once. The direct release contrast includes all code changes between the
