@@ -30,7 +30,7 @@ enum Physical {
     Caller(Arc<Core>),
     Worker(Arc<Core>, usize),
     Helper(Arc<Core>, usize),
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     Driver,
 }
 
@@ -53,13 +53,13 @@ struct Admission {
 
 thread_local! {
     static CURRENT: RefCell<Option<Current>> = const { RefCell::new(None) };
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     static LOCAL: Cell<bool> = const { Cell::new(false) };
 }
 
 // Local tasks can't move with their scheduler. Tokio enforces this when
 // its runtime is driving the caller, but a native root has no such guard.
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 pub(crate) fn with_local<T>(f: impl FnOnce() -> T) -> T {
     struct RestoreLocal(bool);
     impl Drop for RestoreLocal {
@@ -108,7 +108,7 @@ pub(crate) fn active_caller(core: &Core) -> bool {
     if !matches {
         return false;
     }
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     if core.caller_clock.get().is_some() {
         return tokio::runtime::worker_index() == Some(0);
     }
@@ -155,7 +155,7 @@ pub(crate) fn current() -> Option<Handle> {
     inspect(|c| c.handle.clone())
 }
 
-#[cfg(all(feature = "tokio", tokio_unstable))]
+#[cfg(all(feature = "rt", tokio_unstable))]
 pub(crate) fn observed_handle() -> Option<Handle> {
     inspect(|c| c.handle.core.recorder.is_some().then(|| c.handle.clone())).flatten()
 }
@@ -183,7 +183,7 @@ pub(crate) fn on_worker(core: *const Core) -> bool {
 #[must_use = "keep the guard in scope while using the entered runtime"]
 pub struct EnterGuard<'a> {
     _restore: Restore,
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     _driver: Option<tokio::runtime::EnterGuard<'a>>,
     // The guard restores *owned* handles. Neither drop path dereferences
     // the handle used to enter. The marker only prevents transfer between
@@ -226,7 +226,7 @@ pub(crate) enum Scope {
     Helper(usize),
     Blocking,
     Caller,
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     Driver,
     BlockOn,
     Synchronous,
@@ -236,11 +236,11 @@ pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
     if matches!(scope, Scope::BlockOn | Scope::Synchronous) {
         Core::end_external_burst();
     }
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     let driver = handle.core.driver.as_ref().map(|h| h.enter());
     EnterGuard {
         _restore: install(handle, scope),
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         _driver: driver,
         _thread: PhantomData,
     }
@@ -255,7 +255,7 @@ fn install(handle: &Handle, scope: Scope) -> Restore {
             Scope::Blocking => Physical::External,
             Scope::BlockOn => Physical::Root,
             Scope::Caller => Physical::Caller(handle.core.clone()),
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             Scope::Driver => Physical::Driver,
             _ => slot
                 .as_ref()
@@ -279,7 +279,7 @@ fn install(handle: &Handle, scope: Scope) -> Restore {
 // The alternative timer is only available with a stock multi-thread
 // scheduler. Its worker already has a Tokio context. Pair each stock poll
 // with just the Unslow half of enter(), including nested stock polls.
-#[cfg(all(feature = "tokio", tokio_unstable))]
+#[cfg(all(feature = "rt-multi-thread", feature = "time", tokio_unstable))]
 pub(crate) fn bridge_driver(
     builder: &mut tokio::runtime::Builder,
 ) -> Arc<std::sync::OnceLock<std::sync::Weak<Core>>> {
@@ -306,7 +306,7 @@ pub(crate) fn bridge_driver(
 // runtime TLS after its destructor has run.
 pub(crate) fn closing(handle: &Handle) -> Option<EnterGuard<'_>> {
     CURRENT.try_with(|_| ()).ok()?;
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     if handle.core.driver.is_some()
         && tokio::runtime::Handle::try_current().is_err_and(|e| e.is_thread_local_destroyed())
     {
@@ -317,7 +317,7 @@ pub(crate) fn closing(handle: &Handle) -> Option<EnterGuard<'_>> {
 
 #[track_caller]
 pub(crate) fn block_in_place<F: FnOnce() -> R, R>(f: F) -> R {
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     assert!(
         !LOCAL.get(),
         "cannot call `block_in_place` from a `current_thread` runtime or from within a `LocalSet`"
@@ -339,7 +339,7 @@ pub(crate) fn block_in_place<F: FnOnce() -> R, R>(f: F) -> R {
     // Tokio suspends the task budget on entry. Its worker-local restoration
     // path isn't available on an Unslow worker. Save the *remaining* budget
     // outside that call, including across unwind. The body has no await.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt-multi-thread")]
     {
         let mut section = pin!(tokio::task::unconstrained(async move {
             tokio::task::block_in_place(f)
@@ -352,7 +352,7 @@ pub(crate) fn block_in_place<F: FnOnce() -> R, R>(f: F) -> R {
             Poll::Pending => unreachable!("synchronous blocking section"),
         }
     }
-    #[cfg(not(feature = "tokio"))]
+    #[cfg(not(feature = "rt-multi-thread"))]
     f()
 }
 
@@ -425,7 +425,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 pub(crate) fn root<F: Future>(handle: &Handle, future: F) -> F::Output {
     assert_can_block();
     let _guard = guard(handle, Scope::BlockOn);
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     if let Some(driver) = &handle.core.driver {
         let mut future = pin!(future);
         return driver.block_on(std::future::poll_fn(|cx| {

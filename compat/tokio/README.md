@@ -1,10 +1,18 @@
 # Running Tokio programs on Unslow
 
-**1,543 of 1,557 unchanged test cases passed** with the application
+**The original run passed 1,543 of 1,557 unchanged test cases** with the application
 dependency named `tokio` pointing to Unslow. The same cases all passed on
 crates.io Tokio 1.55.0. Twelve assertions failed and two cases timed out
 on Unslow. Every discovered case started. This is evidence for switching
 many applications by changing their manifest, with real exceptions.
+
+The [Cargo feature check](profiles/README.md) repeated all 197 programs.
+It passed **1,542 of 1,557**, with the same 14 exceptions plus one
+timeout in the four-worker cooperative yield and socket test. All seven
+placement checks passed. In separate repeated launches this family also
+timed out on the earlier release. A diagnostic kept the listener alive
+after the test's ten-yield cutoff. It observed every accept flag, including
+those that arrived late. The original coverage table below remains pinned.
 
 At `bf21eb7`, after changing external placement and peer recovery, we
 reran all 197 test programs on Unslow on Linux x86-64 with Rust 1.97.1.
@@ -163,9 +171,12 @@ instead of a workspace path. The type mismatch reports the async block
 with a longer file path and source span. The snapshots still count as
 failures. The narrow configuration repeats the `select!` discrepancy.
 It also tests that `#[tokio::main]` rejects the default multi-thread
-flavor when the user enabled only `rt` and macros. Unslow's closest
-feature, `tokio`, enables multi-thread support. That example compiled,
-which fails the negative test. The harness preserves that feature gap.
+flavor when the user enabled only `rt` and macros. The original harness
+used `tokio` on Unslow, enabling multi-thread support. That example
+compiled, which failed the negative test. In the
+[new narrow build](profiles/README.md), Unslow also accepts `rt,macros`
+and rejects the missing multi-thread runtime. Both engines now meet 2/3
+narrow expectations. The saved 1/3 above records the original run.
 
 The published Tokio client drove both Axum servers with and without
 heartbeats, at one and twelve workers. Each configuration checked 4,096

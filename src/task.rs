@@ -18,19 +18,19 @@ pub use join_set::JoinSet;
 pub fn block_in_place<F: FnOnce() -> R, R>(f: F) -> R {
     context::block_in_place(f)
 }
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 pub use tokio::task::{
     LocalEnterGuard, LocalKey, Unconstrained, consume_budget, coop, futures, unconstrained,
 };
 
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 mod local;
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 pub use local::{LocalSet, spawn_local};
 
 /// Run work on the entered runtime's Tokio blocking pool. The
 /// returned handle preserves the task identity. Started closures cannot be forcibly aborted.
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 pub fn spawn_blocking<F, R>(f: F) -> JoinHandle<R>
 where
     F: FnOnce() -> R + Send + 'static,
@@ -62,7 +62,7 @@ where
 {
     // Instrumentation callbacks may themselves enter a runtime or submit.
     // Avoid holding the CURRENT borrow across them.
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt", tokio_unstable))]
     if let Some(handle) = context::observed_handle() {
         return handle.spawn(future);
     }
@@ -109,7 +109,7 @@ impl JoinError {
         }))
     }
 
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     fn driver(error: tokio::task::JoinError) -> Self {
         let id = Id::driver(error.id());
         match error.try_into_panic() {
@@ -197,7 +197,7 @@ impl From<JoinError> for std::io::Error {
 
 enum Source<T> {
     Owner(Arc<dyn Join<T>>),
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     Driver(tokio::task::JoinHandle<T>),
     Rejected(Id),
     Done(Id),
@@ -217,7 +217,7 @@ impl<T> std::panic::UnwindSafe for JoinHandle<T> {}
 impl<T> std::panic::RefUnwindSafe for JoinHandle<T> {}
 
 impl<T> JoinHandle<T> {
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub(crate) fn driver(handle: tokio::task::JoinHandle<T>) -> Self {
         Self {
             task: Source::Driver(handle),
@@ -238,7 +238,7 @@ impl<T> JoinHandle<T> {
     pub fn id(&self) -> Id {
         match &self.task {
             Source::Owner(t) => Id::owner(t.id()),
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             Source::Driver(t) => Id::driver(t.id()),
             Source::Rejected(id) | Source::Done(id) => *id,
         }
@@ -248,7 +248,7 @@ impl<T> JoinHandle<T> {
     pub fn abort(&self) {
         match &self.task {
             Source::Owner(t) => t.clone().abort(),
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             Source::Driver(t) => t.abort(),
             _ => {}
         }
@@ -258,7 +258,7 @@ impl<T> JoinHandle<T> {
     pub fn abort_handle(&self) -> AbortHandle {
         AbortHandle(match &self.task {
             Source::Owner(t) => Abort::Owner(t.clone()),
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             Source::Driver(t) => Abort::Driver(t.abort_handle()),
             Source::Rejected(id) | Source::Done(id) => Abort::Done(*id),
         })
@@ -268,7 +268,7 @@ impl<T> JoinHandle<T> {
     pub fn is_finished(&self) -> bool {
         match &self.task {
             Source::Owner(t) => t.finished(),
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             Source::Driver(t) => t.is_finished(),
             _ => true,
         }
@@ -295,7 +295,7 @@ impl<T> Future for JoinHandle<T> {
                 let value = std::task::ready!(unsafe { task.poll_result(cx) });
                 (Id::owner(task.id()), value)
             }
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             Source::Driver(task) => {
                 let id = Id::driver(task.id());
                 let value = std::task::ready!(Pin::new(task).poll(cx));
@@ -321,7 +321,7 @@ impl<T> Drop for JoinHandle<T> {
 #[derive(Clone)]
 enum Abort {
     Owner(Arc<dyn Runnable>),
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     Driver(tokio::task::AbortHandle),
     Done(Id),
 }
@@ -343,7 +343,7 @@ impl AbortHandle {
     pub fn id(&self) -> Id {
         match &self.0 {
             Abort::Owner(t) => Id::owner(t.id()),
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             Abort::Driver(t) => Id::driver(t.id()),
             Abort::Done(id) => *id,
         }
@@ -353,7 +353,7 @@ impl AbortHandle {
     pub fn abort(&self) {
         match &self.0 {
             Abort::Owner(t) => t.clone().abort(),
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             Abort::Driver(t) => t.abort(),
             Abort::Done(_) => {}
         }
@@ -363,7 +363,7 @@ impl AbortHandle {
     pub fn is_finished(&self) -> bool {
         match &self.0 {
             Abort::Owner(t) => t.finished(),
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             Abort::Driver(t) => t.is_finished(),
             Abort::Done(_) => true,
         }
@@ -500,15 +500,15 @@ const DONE: u8 = 8;
 pub(crate) struct Submission<F> {
     pub(crate) future: F,
     id: std::num::NonZeroU64,
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt", tokio_unstable))]
     trace: Option<Box<crate::runtime::inspection::Trace>>,
 }
 
 impl<F> Submission<F> {
-    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
+    #[cfg_attr(all(feature = "rt", tokio_unstable), track_caller)]
     pub(crate) fn new(
         future: F,
-        #[cfg(all(feature = "tokio", tokio_unstable))] recorder: Option<
+        #[cfg(all(feature = "rt", tokio_unstable))] recorder: Option<
             &Arc<crate::runtime::inspection::Recorder>,
         >,
     ) -> Self {
@@ -516,7 +516,7 @@ impl<F> Submission<F> {
         Self {
             future,
             id,
-            #[cfg(all(feature = "tokio", tokio_unstable))]
+            #[cfg(all(feature = "rt", tokio_unstable))]
             trace: {
                 let at = std::panic::Location::caller();
                 recorder.map(|r| crate::runtime::inspection::Trace::start(r, Id::owner(id), at))
@@ -526,7 +526,7 @@ impl<F> Submission<F> {
 }
 
 struct Task<F: Future> {
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt", tokio_unstable))]
     trace: Option<Box<crate::runtime::inspection::Trace>>,
     id: std::num::NonZeroU64,
     state: AtomicU8,
@@ -553,7 +553,7 @@ where
 {
     let task = Arc::new(Task {
         id: submission.id,
-        #[cfg(all(feature = "tokio", tokio_unstable))]
+        #[cfg(all(feature = "rt", tokio_unstable))]
         trace: submission.trace,
         state: AtomicU8::new(NOTIFIED),
         owner: AtomicUsize::new(home.id),
@@ -630,11 +630,11 @@ where
         }
         self.home.retire(self.key.load(Relaxed));
         self.state.store(DONE, Release);
-        #[cfg(all(feature = "tokio", tokio_unstable))]
+        #[cfg(all(feature = "rt", tokio_unstable))]
         if matches!(&result, Err(e) if e.is_panic()) {
             self.home.task_panicked();
         }
-        #[cfg(all(feature = "tokio", tokio_unstable))]
+        #[cfg(all(feature = "rt", tokio_unstable))]
         if let Some(trace) = &self.trace {
             trace.terminate();
         }
@@ -736,7 +736,7 @@ where
         }
         let _current = identity::enter(self.id);
         self.owner.store(lane, Relaxed);
-        #[cfg(all(feature = "tokio", tokio_unstable))]
+        #[cfg(all(feature = "rt", tokio_unstable))]
         let start = self.trace.as_ref().and_then(|t| t.before());
         let result = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: the successful CAS uniquely claimed RUNNING. Only the
@@ -755,7 +755,7 @@ where
             std::mem::forget(guard);
             output
         }));
-        #[cfg(all(feature = "tokio", tokio_unstable))]
+        #[cfg(all(feature = "rt", tokio_unstable))]
         if let Some(trace) = &self.trace {
             trace.after(start);
         }

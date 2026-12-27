@@ -301,12 +301,17 @@ joining and cancellation transfer ownership of a task's data.
 
 ## Tokio boundary
 
-With the `tokio` feature, `enable_io()` enables socket readiness and
-`enable_time()` enables timers. Calling both in either order is equivalent to
-`enable_all()`. On a pool the enabled services normally share one
+The [Cargo feature checks](../compat/tokio/profiles/README.md) cover
+applications that retain their original feature lists. With `net`,
+`enable_io()` enables socket readiness. With `time`, `enable_time()`
+enables timers. The original `tokio` feature includes both. Calling
+`enable_all()` enables each compiled driver. On a pool the enabled
+services normally share one
 current-thread Tokio runtime on a separate thread. Workers and the caller of
-`block_on` enter its context. Feature `full` keeps this context even if both
-services are off, including cooperative budgets for Tokio channels. A pool
+`block_on` enter its context. Features `fs`, `io-std` and `full` keep this
+context even if both services are off. This lets file and standard stream
+operations use Tokio's blocking pool and gives channels a cooperative
+budget. A pool
 with the lighter `tokio` feature and both services off can run without a
 driver. The experimental `enable_alt_timer()` uses a one-worker Tokio
 pool for the driver and cannot combine with I/O batching.

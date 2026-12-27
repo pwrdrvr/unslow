@@ -8,15 +8,31 @@ publish = false
 
 [features]
 default = []
-tokio = ["dep:tokio", "tokio/rt-multi-thread"]
-full = ["tokio", "tokio/full"]
-test-util = ["tokio", "tokio/test-util"]
+# The original adapter includes both runtime flavors. Select "rt" for the
+# current-thread macro surface without requiring Tokio's multi-thread pool.
+tokio = ["rt-multi-thread", "net", "time", "io-util"]
+# Forward only after dep:tokio was selected. A strong tokio/... reference
+# would activate the identically named legacy feature, including the pool.
+rt-multi-thread = ["rt", "tokio?/rt-multi-thread"]
+# The caller-driven adapter uses watch and select! internally.
+rt = ["dep:tokio", "tokio?/rt", "sync", "macros"]
+macros = ["dep:tokio", "tokio?/macros"]
+sync = ["dep:tokio", "tokio?/sync"]
+io-util = ["dep:tokio", "tokio?/io-util"]
+time = ["rt", "tokio?/time"]
+net = ["rt", "tokio?/net"]
+io-std = ["rt", "tokio?/io-std"]
+fs = ["rt", "tokio?/fs"]
+process = ["net", "tokio?/process"]
+signal = ["net", "tokio?/signal"]
+full = ["tokio", "tokio?/full", "fs", "io-std", "process", "signal"]
+test-util = ["tokio", "tokio?/test-util"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)'] }
 
 [dependencies]
-tokio = { version = "1.55", optional = true, features = ["rt", "sync", "time", "net", "io-util", "macros"] }
+tokio = { version = "1.55", optional = true, default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1.55", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros"] }

@@ -2,11 +2,11 @@ mod blocking;
 mod burst;
 pub(crate) mod current_thread;
 mod external;
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 mod io_batch;
 mod metrics;
 mod rejoin;
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 pub(crate) use io_batch::IoGate;
 
 use crate::lock;
@@ -21,17 +21,17 @@ use std::time::{Duration, Instant};
 pub(crate) struct Core {
     pub(crate) id: crate::runtime::Id,
     pub config: Config,
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt", tokio_unstable))]
     pub(crate) recorder: Option<Arc<crate::runtime::inspection::Recorder>>,
     lanes: Vec<Arc<Lane>>,
     next: AtomicUsize,
     stopping: AtomicBool,
     watch: Arc<Watch>,
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub driver: Option<tokio::runtime::Handle>,
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub(crate) caller_clock: std::sync::OnceLock<()>,
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     blocking: Mutex<Option<tokio::runtime::Runtime>>,
 }
 
@@ -155,7 +155,7 @@ struct Queue {
     caller_driving: bool,
     caller_submissions: u64,
     // Only the caller-owned reactor parks a Tokio adapter here.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     clock_waiter: Option<std::task::Waker>,
     superseded: Vec<bool>,
     active: bool,
@@ -166,7 +166,7 @@ struct Queue {
     received: bool,
     burst: burst::Burst,
     wide: Wide,
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     io: Option<Box<io_batch::Batch>>,
     stats: Metrics,
     workers: Box<[metrics::Worker]>,
@@ -369,7 +369,7 @@ impl Watch {
 }
 
 impl Lane {
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt", tokio_unstable))]
     pub(crate) fn task_panicked(&self) {
         if let Some(core) = self.core.upgrade()
             && core.config.threads.shutdown_on_panic
@@ -391,7 +391,7 @@ impl Lane {
         self.inject_ready(
             task::Submission::new(
                 future,
-                #[cfg(all(feature = "tokio", tokio_unstable))]
+                #[cfg(all(feature = "rt", tokio_unstable))]
                 None,
             ),
             stopping,
@@ -423,7 +423,7 @@ impl Lane {
             let mut q = lock(&self.queue);
             if !q.closed && self.pending.load(Acquire) {
                 self.start(&mut q);
-                #[cfg(feature = "tokio")]
+                #[cfg(feature = "rt")]
                 if let Some(waiter) = q.clock_waiter.take() {
                     drop(q);
                     waiter.wake();
@@ -497,7 +497,7 @@ impl Lane {
             // In caller-owned reactor mode only the stock adapter can
             // run this queue. The submission or wake path takes its waker
             // and signals it after unlocking. Nobody waits on signals[0].
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             if q.clock_waiter.is_some() {
                 return;
             }
@@ -543,12 +543,12 @@ impl Lane {
             },
             true,
         );
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         if let Some(batch) = &q.io {
             batch.ready(q.depth());
         }
         self.start(&mut q);
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         if let Some(waiter) = q.clock_waiter.take() {
             drop(q);
             waiter.wake();
@@ -656,7 +656,7 @@ impl Lane {
                 if q.active {
                     q.burst.invalidate();
                     q.active = false;
-                    #[cfg(feature = "tokio")]
+                    #[cfg(feature = "rt")]
                     q.signal_driver();
                     if self.monitored() {
                         self.watch.idle(self.id);
@@ -691,7 +691,7 @@ impl Lane {
 impl Core {
     pub fn new(
         config: Config,
-        #[cfg(feature = "tokio")] driver: Option<tokio::runtime::Handle>,
+        #[cfg(feature = "rt")] driver: Option<tokio::runtime::Handle>,
     ) -> Arc<Self> {
         let watch = Arc::new(Watch::new(config.owners));
         Arc::new_cyclic(|core| {
@@ -723,7 +723,7 @@ impl Core {
                 .collect();
             Core {
                 id: crate::runtime::Id::next(),
-                #[cfg(all(feature = "tokio", tokio_unstable))]
+                #[cfg(all(feature = "rt", tokio_unstable))]
                 recorder: config
                     .threads
                     .inspection
@@ -733,11 +733,11 @@ impl Core {
                 watch,
                 next: AtomicUsize::new(0),
                 stopping: AtomicBool::new(false),
-                #[cfg(feature = "tokio")]
+                #[cfg(feature = "rt")]
                 driver,
-                #[cfg(feature = "tokio")]
+                #[cfg(feature = "rt")]
                 caller_clock: std::sync::OnceLock::new(),
-                #[cfg(feature = "tokio")]
+                #[cfg(feature = "rt")]
                 blocking: Mutex::new(None),
             }
         })
@@ -746,7 +746,7 @@ impl Core {
     // Without an I/O driver, only explicit blocking submissions require a
     // Tokio pool. Serialize first use with shutdown and never start a thread
     // or drop a user's closure while holding this lock.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub(crate) fn blocking_pool(&self) -> Option<tokio::runtime::Handle> {
         let mut pool = lock(&self.blocking);
         if self.stopping.load(Acquire) {
@@ -763,7 +763,7 @@ impl Core {
         Some(rt.handle().clone())
     }
 
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt", tokio_unstable))]
     pub(crate) fn stock_metrics(&self) -> Option<tokio::runtime::RuntimeMetrics> {
         if let Some(d) = &self.driver {
             return Some(d.metrics());
@@ -771,19 +771,19 @@ impl Core {
         lock(&self.blocking).as_ref().map(|rt| rt.metrics())
     }
 
-    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
+    #[cfg_attr(all(feature = "rt", tokio_unstable), track_caller)]
     pub fn submit<F>(&self, worker: Option<usize>, future: F) -> Result<JoinHandle<F::Output>, F>
     where
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        #[cfg(all(feature = "tokio", tokio_unstable))]
+        #[cfg(all(feature = "rt", tokio_unstable))]
         if self.recorder.is_some() && self.stopping.load(Acquire) {
             return Err(future);
         }
         let submission = task::Submission::new(
             future,
-            #[cfg(all(feature = "tokio", tokio_unstable))]
+            #[cfg(all(feature = "rt", tokio_unstable))]
             self.recorder.as_ref(),
         );
         let caller =
@@ -833,7 +833,7 @@ impl Core {
         {
             self.admission(&mut q, depth);
         }
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         if caller && let Some(waiter) = q.clock_waiter.take() {
             drop(q);
             waiter.wake();
@@ -878,7 +878,7 @@ impl Core {
     // outer waker signals only this thread's cached parker between turns.
     // It is never stored in a task or used as an idle wakeup mechanism.
     fn drive<T>(&self, mut turn: impl FnMut() -> std::task::Poll<T>) -> T {
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         if let Some(driver) = &self.driver {
             return driver.block_on(std::future::poll_fn(|cx| {
                 let poll = turn();
@@ -956,7 +956,7 @@ impl Core {
             let _guard = lock(&self.watch.idle);
             self.watch.signal.notify_one();
         }
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         let blocking = lock(&self.blocking).take();
         // First detach every queue. A destructor may wake tasks on another
         // lane, and must never run under a queue lock or before the cutoff.
@@ -964,26 +964,26 @@ impl Core {
         for lane in &self.lanes {
             let mut q = lock(&lane.queue);
             q.closed = true;
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             q.signal_driver();
             lane.receive(&mut q, false);
             let live = std::mem::take(&mut q.live);
             let fifo = std::mem::take(&mut q.fifo);
             let hot = q.hot.take();
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             let waiter = q.clock_waiter.take();
             for signal in &lane.signals {
                 signal.notify_one();
             }
             lane.helper_ready.notify_all();
             detached.push((live, fifo, hot));
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             {
                 drop(q);
                 drop(waiter);
             }
         }
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         if let Some(pool) = blocking {
             pool.shutdown_background();
         }

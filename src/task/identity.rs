@@ -15,7 +15,7 @@ thread_local! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Source {
     Owner(NonZeroU64),
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     Driver(tokio::task::Id),
 }
 
@@ -27,7 +27,7 @@ impl fmt::Display for Id {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             Source::Owner(n) => n.fmt(f),
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             Source::Driver(id) => write!(f, "tokio-{id}"),
         }
     }
@@ -58,7 +58,7 @@ impl Id {
         Id(Source::Owner(id))
     }
 
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub(super) fn driver(id: tokio::task::Id) -> Self {
         Id(Source::Driver(id))
     }
@@ -90,9 +90,9 @@ pub fn try_id() -> Option<Id> {
     if let Some(id) = RUNNING.get() {
         return Some(Id::owner(id));
     }
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     return tokio::task::try_id().map(Id::driver);
-    #[cfg(not(feature = "tokio"))]
+    #[cfg(not(feature = "rt"))]
     None
 }
 

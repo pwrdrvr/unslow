@@ -310,11 +310,13 @@ impl Metrics {
             .map_or(0, |d| d.blocking_queue_depth())
     }
     /// Descriptors registered with the Tokio driver.
+    #[cfg(feature = "net")]
     pub fn io_driver_fd_registered_count(&self) -> u64 {
         self.driver_metrics()
             .map_or(0, |d| d.io_driver_fd_registered_count())
     }
     /// Descriptors deregistered from the Tokio driver.
+    #[cfg(feature = "net")]
     pub fn io_driver_fd_deregistered_count(&self) -> u64 {
         self.driver_metrics()
             .map_or(0, |d| d.io_driver_fd_deregistered_count())

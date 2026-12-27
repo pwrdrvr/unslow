@@ -17,12 +17,12 @@ fn pool(owners: usize) -> Arc<Core> {
         cooldown: Duration::from_millis(1),
         overload: 32,
         peer_recovery: true,
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         max_blocking: None,
     };
     let core = Core::new(
         config,
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         None,
     );
     {

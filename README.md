@@ -8,8 +8,11 @@ separates two tasks that repeatedly wait for each other's replies, a sender
 can [bring its peer back](docs/runtime.md#when-work-moves).
 
 The [Tokio compatibility check](compat/tokio/README.md) runs unchanged
-application and test sources with a dependency alias. On Linux, 1,543
-of 1,557 cases passed. The [matched comparison](evidence/compatibility/README.md)
+application and test sources with a dependency alias. On Linux, the
+original run passed 1,543 of 1,557 cases. The [Cargo feature run](compat/tokio/profiles/README.md)
+passed 1,542. A four-worker socket test timed out. Isolated repeats
+found an intermittent timeout with both Unslow versions.
+The [matched comparison](evidence/compatibility/README.md)
 includes CPU, throughput and tail regressions as well as wins.
 In the [original Tokio scheduler suite](compat/tokio/PERFORMANCE.md),
 Unslow reduced CPU and elapsed time by at least 5% across all six pairs
@@ -120,8 +123,11 @@ fn main() -> std::io::Result<()> {
 ```
 
 To keep existing application imports and entry points, give the dependency
-the name `tokio` in Cargo. This configuration also enables file, process
-and signal support and a Tokio context for cooperative channel budgets.
+the name `tokio` in Cargo. Many clients can also keep their
+[existing feature lists](compat/tokio/profiles/README.md), including
+`rt,macros,time` for a caller-driven application. The `full` configuration
+below enables file, process and signal support and a Tokio context for
+cooperative channel budgets.
 
 ```toml
 [dependencies]

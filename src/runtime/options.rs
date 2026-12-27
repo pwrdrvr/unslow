@@ -11,7 +11,7 @@ pub(crate) type Callback = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default, Clone)]
 pub(crate) struct Threads {
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt", tokio_unstable))]
     pub(crate) inspection: super::inspection::Inspection,
     pub name: Option<Arc<str>>,
     pub stack: Option<usize>,
@@ -19,9 +19,9 @@ pub(crate) struct Threads {
     pub stop: Option<Callback>,
     pub park: Option<Callback>,
     pub unpark: Option<Callback>,
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt", tokio_unstable))]
     pub seed: Option<tokio::runtime::RngSeed>,
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt", tokio_unstable))]
     pub shutdown_on_panic: bool,
 }
 
@@ -59,7 +59,7 @@ impl Threads {
         }
     }
 
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub(crate) fn blocking(&self, b: &mut tokio::runtime::Builder) {
         #[cfg(tokio_unstable)]
         self.inspection.configure(b);
@@ -81,7 +81,7 @@ impl Threads {
         }
     }
 
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub(super) fn caller(&self, b: &mut tokio::runtime::Builder) {
         self.blocking(b);
         if let Some(park) = self.park.clone() {
@@ -151,14 +151,14 @@ impl Builder {
 
     /// Seed Tokio's randomized operations such as `select!`. Unslow's
     /// scheduler uses no random search.
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt", tokio_unstable))]
     pub fn rng_seed(&mut self, seed: tokio::runtime::RngSeed) -> &mut Self {
         self.threads.seed = Some(seed);
         self
     }
 
     /// Shut down a caller-driven runtime when an ordinary task panics.
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt", tokio_unstable))]
     #[track_caller]
     pub fn unhandled_panic(&mut self, policy: tokio::runtime::UnhandledPanic) -> &mut Self {
         let shutdown = matches!(policy, tokio::runtime::UnhandledPanic::ShutdownRuntime);

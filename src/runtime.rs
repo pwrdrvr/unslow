@@ -1,33 +1,33 @@
 //! Runtime construction, submission, and observability.
 
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 mod clock;
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 pub use clock::LocalRuntime;
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 pub use tokio::runtime::LocalOptions;
 
-#[cfg(all(feature = "tokio", tokio_unstable))]
+#[cfg(all(feature = "rt", tokio_unstable))]
 pub(crate) mod inspection;
-#[cfg(all(feature = "tokio", tokio_unstable))]
+#[cfg(all(feature = "rt", tokio_unstable))]
 pub use inspection::{
     HistogramConfiguration, HistogramScale, InvalidHistogramConfiguration, LogHistogram,
     LogHistogramBuilder, TaskMeta,
 };
 mod options;
 pub(crate) use options::Threads;
-#[cfg(all(feature = "tokio", tokio_unstable))]
+#[cfg(all(feature = "rt", tokio_unstable))]
 pub use tokio::runtime::RngSeed;
 
 pub use crate::context::{EnterGuard, TryCurrentError};
-#[cfg(all(feature = "tokio", tokio_unstable))]
+#[cfg(all(feature = "rt", tokio_unstable))]
 pub use tokio::runtime::UnhandledPanic;
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 pub use tokio::runtime::is_rt_shutdown_err;
 
 use crate::context::{self, Scope};
 use crate::scheduler::Core;
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 use crate::scheduler::IoGate;
 use crate::task::{JoinHandle, accepted_or_cancelled};
 use std::fmt;
@@ -83,23 +83,25 @@ pub(crate) struct Config {
     pub cooldown: Duration,
     pub overload: usize,
     pub peer_recovery: bool,
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub(crate) max_blocking: Option<usize>,
 }
 
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 #[derive(Clone, Copy, Debug, Default)]
 struct Drivers {
     io: bool,
     time: bool,
     event_interval: Option<u32>,
+    #[cfg(feature = "net")]
     events: Option<usize>,
+    #[cfg(feature = "net")]
     busy_events: Option<usize>,
     max_blocking: Option<usize>,
     independent: bool,
-    #[cfg(tokio_unstable)]
+    #[cfg(all(tokio_unstable, feature = "rt-multi-thread", feature = "time"))]
     alt_timer: bool,
-    #[cfg(tokio_unstable)]
+    #[cfg(all(tokio_unstable, feature = "rt-multi-thread", feature = "time"))]
     eager: bool,
     #[cfg(feature = "test-util")]
     paused: Option<bool>,
@@ -123,9 +125,9 @@ pub struct Builder {
     cooldown: Duration,
     overload: usize,
     peer_recovery: bool,
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     drivers: Drivers,
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     io_batching: bool,
 }
 
@@ -174,9 +176,9 @@ impl Builder {
             delay: Duration::from_micros(500),
             cooldown: Duration::from_millis(1),
             overload: 32,
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             drivers: Drivers::default(),
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             io_batching: false,
         }
     }
@@ -198,7 +200,7 @@ impl Builder {
 
     /// Set the stock driver's event interval. The owner queues have a
     /// separate fairness policy and the coordinator uses a wall-clock interval.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     #[track_caller]
     pub fn event_interval(&mut self, n: u32) -> &mut Self {
         assert!(n > 0, "event_interval must be non-zero");
@@ -207,7 +209,7 @@ impl Builder {
     }
 
     /// Maximum number of socket events per driver tick.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "net")]
     #[track_caller]
     pub fn max_io_events_per_tick(&mut self, n: usize) -> &mut Self {
         assert!(n > 0, "max_io_events_per_tick must be non-zero");
@@ -216,7 +218,7 @@ impl Builder {
     }
 
     /// Maximum number of socket events on busy driver turns.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "net")]
     #[track_caller]
     pub fn max_io_events_per_busy_tick(&mut self, n: usize) -> &mut Self {
         assert!(n > 0, "max_io_events_per_busy_tick must be non-zero");
@@ -226,7 +228,7 @@ impl Builder {
 
     /// Bound simultaneous closures on the blocking pool. Explicit
     /// `block_in_place` replacements do not use this pool.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     #[track_caller]
     pub fn max_blocking_threads(&mut self, n: usize) -> &mut Self {
         assert!(n > 0, "max_blocking_threads must be non-zero");
@@ -306,25 +308,25 @@ impl Builder {
         self
     }
 
-    /// Enable the Tokio I/O and time driver when compiled with
-    /// feature `tokio`. Without the feature, there are no drivers to enable.
+    /// Enable each compiled driver. `net` supplies socket readiness and
+    /// `time` supplies timers. The original `tokio` feature includes both.
     pub fn enable_all(&mut self) -> &mut Self {
-        #[cfg(feature = "tokio")]
-        {
-            self.enable_io().enable_time();
-        }
+        #[cfg(feature = "net")]
+        self.enable_io();
+        #[cfg(feature = "time")]
+        self.enable_time();
         self
     }
 
     /// Enable Tokio socket readiness. Timers require `enable_time` too.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "net")]
     pub fn enable_io(&mut self) -> &mut Self {
         self.drivers.io = true;
         self
     }
 
     /// Enable Tokio timers. Socket readiness requires `enable_io` too.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "time")]
     pub fn enable_time(&mut self) -> &mut Self {
         self.drivers.time = true;
         self
@@ -333,7 +335,7 @@ impl Builder {
     /// Use Tokio's alternative timer on a dedicated one-worker Tokio
     /// runtime. Only the driver and direct Tokio calls run there. A
     /// current-thread runtime uses the ordinary timer, as in Tokio.
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt-multi-thread", feature = "time", tokio_unstable))]
     pub fn enable_alt_timer(&mut self) -> &mut Self {
         self.drivers.alt_timer = !self.current_thread;
         self.enable_time()
@@ -342,7 +344,7 @@ impl Builder {
     /// Keep a driver available independently of a worker polling user code.
     /// Unslow pools already separate the reactor. The option is also passed
     /// to Tokio for the optional multi-threaded timer driver.
-    #[cfg(all(feature = "tokio", tokio_unstable))]
+    #[cfg(all(feature = "rt-multi-thread", feature = "time", tokio_unstable))]
     pub fn enable_eager_driver_handoff(&mut self) -> &mut Self {
         self.drivers.eager = !self.current_thread;
         self
@@ -351,7 +353,7 @@ impl Builder {
     /// Give a current-thread runtime a separate reactor thread. This lets
     /// timers and sockets progress even if only `Handle::block_on` is active.
     /// Requires an enabled driver. Pool runtimes always use a separate reactor.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub fn separate_driver(&mut self, separate: bool) -> &mut Self {
         self.drivers.independent = separate;
         self
@@ -364,7 +366,7 @@ impl Builder {
     /// a task into a backlog of at least 24, it can request one 64 µs wait
     /// before reentering the reactor. This can reduce TCP wakeups but delay
     /// unrelated timers or I/O. OS scheduling can extend the wait.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "net")]
     pub fn io_batching(&mut self, enabled: bool) -> &mut Self {
         self.io_batching = enabled;
         self
@@ -417,7 +419,7 @@ impl Builder {
             cooldown: self.cooldown,
             overload: self.overload,
             peer_recovery: self.peer_recovery,
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             max_blocking: self.drivers.max_blocking,
         })
     }
@@ -426,7 +428,7 @@ impl Builder {
     /// error any workers already started are shut down.
     pub fn build(&self) -> io::Result<Runtime> {
         let config = self.config()?;
-        #[cfg(all(feature = "tokio", tokio_unstable))]
+        #[cfg(all(feature = "rt", tokio_unstable))]
         assert!(
             !(self.drivers.independent && self.threads.shutdown_on_panic),
             "shutdown on panic requires a caller-driven clock"
@@ -442,13 +444,13 @@ impl Builder {
                 "pausing time requires a caller-driven clock"
             );
         }
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         if self.current_thread && !self.drivers.independent {
             return self.build_clock(config);
         }
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         let (core, driver) = Driver::start(config, self.drivers, self.io_batching)?;
-        #[cfg(not(feature = "tokio"))]
+        #[cfg(not(feature = "rt"))]
         let core = Core::new(config);
         if self.fifo_only {
             core.disable_hot_slot();
@@ -457,9 +459,9 @@ impl Builder {
             handle: Handle { core: core.clone() },
             threads: Vec::with_capacity(core.config.workers + 1),
             background: false,
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             driver,
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             clock: None,
         };
         for worker in 0..core.config.workers {
@@ -492,9 +494,9 @@ pub struct Runtime {
     handle: Handle,
     threads: Vec<thread::JoinHandle<()>>,
     background: bool,
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     driver: Option<Driver>,
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     clock: Option<clock::Clock>,
 }
 
@@ -540,7 +542,7 @@ impl Runtime {
     }
 
     /// Submit a blocking closure to the optional driver's blocking pool.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub fn spawn_blocking<F, R>(&self, f: F) -> JoinHandle<R>
     where
         F: FnOnce() -> R + Send + 'static,
@@ -550,7 +552,7 @@ impl Runtime {
     }
 
     /// Spawn a future. See `Handle::spawn`.
-    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
+    #[cfg_attr(all(feature = "rt", tokio_unstable), track_caller)]
     pub fn spawn<F>(&self, future: F) -> JoinHandle<F::Output>
     where
         F: Future + Send + 'static,
@@ -566,7 +568,7 @@ impl Runtime {
     /// caller can take over when it returns or unwinds. A blocking poll
     /// prevents other spawned tasks from making progress.
     pub fn block_on<F: Future>(&self, future: F) -> F::Output {
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         if let Some(clock) = &self.clock {
             return clock.block_on(&self.handle, future);
         }
@@ -617,7 +619,7 @@ impl Runtime {
     }
 
     fn owns_thread(&self, id: thread::ThreadId) -> bool {
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         if self.driver.as_ref().is_some_and(|d| d.owns_thread(id)) {
             return true;
         }
@@ -635,7 +637,7 @@ impl Drop for Runtime {
         }
         let helpers = self.handle.core.take_replacements();
         let background = background || helpers.iter().any(|t| t.thread().id() == current);
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         if let Some(clock) = self.clock.take() {
             clock.shutdown();
         }
@@ -644,7 +646,7 @@ impl Drop for Runtime {
                 let _ = thread.join();
             }
         }
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         if let Some(driver) = self.driver.take() {
             driver.shutdown(background);
         }
@@ -680,7 +682,7 @@ impl Handle {
     /// Submit to the Tokio blocking pool created with either driver. The
     /// closure may use `unslow::spawn` to send work back to this executor.
     /// A runtime without I/O or timers creates this pool on first use.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub fn spawn_blocking<F, R>(&self, f: F) -> JoinHandle<R>
     where
         F: FnOnce() -> R + Send + 'static,
@@ -726,7 +728,7 @@ impl Handle {
     }
 
     /// Submit from any thread. A closed runtime returns a cancelled join.
-    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
+    #[cfg_attr(all(feature = "rt", tokio_unstable), track_caller)]
     pub fn spawn<F>(&self, future: F) -> JoinHandle<F::Output>
     where
         F: Future + Send + 'static,
@@ -823,50 +825,54 @@ impl Metrics {
 /// Live scheduler metrics with public snapshot fields.
 pub type RuntimeMetrics = Metrics;
 
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 enum Driver {
     Dedicated {
         stop: tokio::sync::oneshot::Sender<()>,
         thread: thread::JoinHandle<()>,
     },
-    #[cfg(tokio_unstable)]
+    #[cfg(all(tokio_unstable, feature = "rt-multi-thread", feature = "time"))]
     Alternative(Box<tokio::runtime::Runtime>),
 }
 
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 impl Drivers {
     fn apply(self, builder: &mut tokio::runtime::Builder) {
         if let Some(interval) = self.event_interval {
             builder.event_interval(interval);
         }
+        #[cfg(feature = "net")]
         if let Some(n) = self.events {
             builder.max_io_events_per_tick(n);
         }
+        #[cfg(feature = "net")]
         if let Some(n) = self.busy_events {
             builder.max_io_events_per_busy_tick(n);
         }
         if let Some(n) = self.max_blocking {
             builder.max_blocking_threads(n);
         }
+        #[cfg(feature = "net")]
         if self.io {
             builder.enable_io();
         }
+        #[cfg(feature = "time")]
         if self.time {
             builder.enable_time();
         }
-        #[cfg(tokio_unstable)]
+        #[cfg(all(tokio_unstable, feature = "rt-multi-thread", feature = "time"))]
         if self.eager {
             builder.enable_eager_driver_handoff();
         }
     }
 }
 
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 impl Driver {
     fn owns_thread(&self, id: thread::ThreadId) -> bool {
         match self {
             Self::Dedicated { thread, .. } => thread.thread().id() == id,
-            #[cfg(tokio_unstable)]
+            #[cfg(all(tokio_unstable, feature = "rt-multi-thread", feature = "time"))]
             Self::Alternative(rt) => rt.metrics().worker_thread_id(0) == Some(id),
         }
     }
@@ -879,7 +885,7 @@ impl Driver {
                     let _ = thread.join();
                 }
             }
-            #[cfg(tokio_unstable)]
+            #[cfg(all(tokio_unstable, feature = "rt-multi-thread", feature = "time"))]
             // A normal external drop must also drain the alternate wheels.
             // A stock poll or blocking task must never join its own pool.
             Self::Alternative(rt) => {
@@ -897,7 +903,7 @@ impl Driver {
         drivers: Drivers,
         batching: bool,
     ) -> io::Result<(Arc<Core>, Option<Self>)> {
-        #[cfg(tokio_unstable)]
+        #[cfg(all(tokio_unstable, feature = "rt-multi-thread", feature = "time"))]
         if drivers.alt_timer {
             if batching {
                 return Err(io::Error::new(
@@ -920,8 +926,9 @@ impl Driver {
         }
         // Full interoperability includes a real Tokio context for cooperative
         // channel budgets and stock dependencies even with I/O and time off.
-        // The lighter tokio feature still supports owner-only pools.
-        let need_context = cfg!(feature = "full");
+        // File and stdio operations also submit blocking work through that
+        // context even when the application never uses sockets or timers.
+        let need_context = cfg!(any(feature = "fs", feature = "io-std", feature = "full"));
         #[cfg(tokio_unstable)]
         let need_context =
             need_context || config.threads.seed.is_some() || config.threads.inspection.enabled();

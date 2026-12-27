@@ -79,7 +79,7 @@ impl Core {
 impl Metrics {
     // In caller-driven mode the actual sleep belongs to Tokio's reactor.
     // An empty adapter turn alone is not a park (the root can be runnable).
-    #[cfg(all(feature = "tokio", target_has_atomic = "64"))]
+    #[cfg(all(feature = "rt", target_has_atomic = "64"))]
     fn reactor(&self, index: usize) -> Option<tokio::runtime::RuntimeMetrics> {
         let h = self.source.as_ref()?;
         h.core.caller_clock.get()?;
@@ -146,7 +146,7 @@ impl Metrics {
     /// Last thread recorded driving this worker. The caller can change
     /// between calls to a current-thread runtime.
     pub fn worker_thread_id(&self, index: usize) -> Option<ThreadId> {
-        #[cfg(all(feature = "tokio", tokio_unstable, target_has_atomic = "64"))]
+        #[cfg(all(feature = "rt", tokio_unstable, target_has_atomic = "64"))]
         if let Some(driver) = self.reactor(index) {
             return driver.worker_thread_id(index);
         }
@@ -166,7 +166,7 @@ impl Metrics {
 
     /// Entries into a condition wait, including the initial wait.
     pub fn worker_park_count(&self, index: usize) -> u64 {
-        #[cfg(all(feature = "tokio", target_has_atomic = "64"))]
+        #[cfg(all(feature = "rt", target_has_atomic = "64"))]
         if let Some(metrics) = self.reactor(index) {
             return metrics.worker_park_count(index);
         }
@@ -175,7 +175,7 @@ impl Metrics {
 
     /// Wait entries plus returns.
     pub fn worker_park_unpark_count(&self, index: usize) -> u64 {
-        #[cfg(all(feature = "tokio", target_has_atomic = "64"))]
+        #[cfg(all(feature = "rt", target_has_atomic = "64"))]
         if let Some(metrics) = self.reactor(index) {
             return metrics.worker_park_unpark_count(index);
         }
@@ -184,7 +184,7 @@ impl Metrics {
 
     /// Waits with no intervening work, including the initial idle park.
     pub fn worker_noop_count(&self, index: usize) -> u64 {
-        #[cfg(all(feature = "tokio", tokio_unstable, target_has_atomic = "64"))]
+        #[cfg(all(feature = "rt", tokio_unstable, target_has_atomic = "64"))]
         if let Some(driver) = self.reactor(index) {
             return driver.worker_noop_count(index);
         }
@@ -227,7 +227,7 @@ impl Metrics {
     }
 
     /// Readiness events recorded by the optional Tokio driver.
-    #[cfg(all(tokio_unstable, feature = "tokio", target_has_atomic = "64"))]
+    #[cfg(all(tokio_unstable, feature = "net", target_has_atomic = "64"))]
     pub fn io_driver_ready_count(&self) -> u64 {
         self.source
             .as_ref()

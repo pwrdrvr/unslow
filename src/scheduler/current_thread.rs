@@ -61,7 +61,7 @@ impl Lane {
             q.workers[0].dispatch();
         } else {
             q.active = false;
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             q.signal_driver();
         }
         ready
@@ -79,7 +79,7 @@ impl Queue {
     }
 }
 
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 pub(crate) enum Turn {
     Yield,
     Stop,
@@ -88,7 +88,7 @@ pub(crate) enum Turn {
 // Only one stock adapter can poll this queue. A root waiting for the
 // Tokio core must never independently poll a task while that core is
 // about to advance time. The adapter owns no user futures across turns.
-#[cfg(feature = "tokio")]
+#[cfg(feature = "rt")]
 pub(crate) fn clock_turn(
     core: &Weak<super::Core>,
     cx: &mut Context<'_>,

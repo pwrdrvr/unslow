@@ -1,0 +1,44 @@
+{
+  "owner": {
+    "full": {
+      "tests/fail/macros_dead_code.rs": "ok",
+      "tests/fail/macros_invalid_input.rs": "ok",
+      "tests/fail/macros_join.rs": "ok",
+      "tests/fail/macros_select_cfg_invalid.rs": "mismatch",
+      "tests/fail/macros_try_join.rs": "ok",
+      "tests/fail/macros_type_mismatch.rs": "mismatch",
+      "tests/pass/forward_args_and_output.rs": "ok",
+      "tests/pass/impl_trait.rs": "ok",
+      "tests/pass/macros_main_loop.rs": "ok",
+      "tests/pass/macros_main_return.rs": "ok",
+      "tests/pass/macros_select_cfg.rs": "ok",
+      "tests/pass/use_builder_outer.rs": "ok"
+    },
+    "rt": {
+      "tests/fail/macros_core_no_default.rs": "ok",
+      "tests/fail/macros_select_cfg_invalid.rs": "mismatch",
+      "tests/pass/macros_select_cfg.rs": "ok"
+    }
+  },
+  "stock": {
+    "full": {
+      "tests/fail/macros_dead_code.rs": "ok",
+      "tests/fail/macros_invalid_input.rs": "ok",
+      "tests/fail/macros_join.rs": "ok",
+      "tests/fail/macros_select_cfg_invalid.rs": "mismatch",
+      "tests/fail/macros_try_join.rs": "ok",
+      "tests/fail/macros_type_mismatch.rs": "mismatch",
+      "tests/pass/forward_args_and_output.rs": "ok",
+      "tests/pass/impl_trait.rs": "ok",
+      "tests/pass/macros_main_loop.rs": "ok",
+      "tests/pass/macros_main_return.rs": "ok",
+      "tests/pass/macros_select_cfg.rs": "ok",
+      "tests/pass/use_builder_outer.rs": "ok"
+    },
+    "rt": {
+      "tests/fail/macros_core_no_default.rs": "ok",
+      "tests/fail/macros_select_cfg_invalid.rs": "mismatch",
+      "tests/pass/macros_select_cfg.rs": "ok"
+    }
+  }
+}

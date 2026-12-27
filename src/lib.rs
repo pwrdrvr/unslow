@@ -31,13 +31,25 @@ pub use context::{block_on, worker_id};
 pub use runtime::{Builder, Handle, Metrics, Runtime};
 pub use task::{JoinError, JoinHandle, spawn, yield_now};
 
-#[cfg(feature = "full")]
-pub use tokio::{fs, process, signal};
-#[cfg(feature = "tokio")]
-pub use tokio::{io, join, macros, main, net, pin, select, sync, task_local, test, try_join};
+#[cfg(feature = "fs")]
+pub use tokio::fs;
+#[cfg(feature = "net")]
+pub use tokio::net;
+#[cfg(feature = "process")]
+pub use tokio::process;
+#[cfg(feature = "signal")]
+pub use tokio::signal;
+#[cfg(feature = "sync")]
+pub use tokio::sync;
+#[cfg(feature = "rt")]
+pub use tokio::task_local;
+#[cfg(any(feature = "io-util", feature = "macros", feature = "sync"))]
+pub use tokio::{io, pin};
+#[cfg(feature = "macros")]
+pub use tokio::{join, macros, main, select, test, try_join};
 
 /// Tokio timers on the runtime's configured clock.
-#[cfg(feature = "tokio")]
+#[cfg(feature = "time")]
 pub mod time {
     pub use tokio::time::*;
 

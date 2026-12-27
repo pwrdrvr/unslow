@@ -93,7 +93,7 @@ impl<T> JoinSet<T> {
     }
 
     /// Spawn on the current Unslow runtime, inheriting the current owner.
-    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
+    #[cfg_attr(all(feature = "rt", tokio_unstable), track_caller)]
     pub fn spawn<F>(&mut self, task: F) -> AbortHandle
     where
         F: Future<Output = T> + Send + 'static,
@@ -103,7 +103,7 @@ impl<T> JoinSet<T> {
     }
 
     /// Spawn on an explicit Unslow runtime.
-    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
+    #[cfg_attr(all(feature = "rt", tokio_unstable), track_caller)]
     pub fn spawn_on<F>(&mut self, task: F, handle: &Handle) -> AbortHandle
     where
         F: Future<Output = T> + Send + 'static,
@@ -113,7 +113,7 @@ impl<T> JoinSet<T> {
     }
 
     /// Start a closure on the entered runtime's blocking pool.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     #[track_caller]
     pub fn spawn_blocking<F>(&mut self, f: F) -> AbortHandle
     where
@@ -124,7 +124,7 @@ impl<T> JoinSet<T> {
     }
 
     /// Start a closure on the given runtime's blocking pool.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub fn spawn_blocking_on<F>(&mut self, f: F, handle: &Handle) -> AbortHandle
     where
         F: FnOnce() -> T + Send + 'static,
@@ -134,7 +134,7 @@ impl<T> JoinSet<T> {
     }
 
     /// Submit a local task to the entered local set.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     #[track_caller]
     pub fn spawn_local<F>(&mut self, task: F) -> AbortHandle
     where
@@ -145,7 +145,7 @@ impl<T> JoinSet<T> {
     }
 
     /// Submit a local task to a particular local set.
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "rt")]
     pub fn spawn_local_on<F>(&mut self, task: F, local: &super::LocalSet) -> AbortHandle
     where
         F: Future<Output = T> + 'static,
@@ -157,7 +157,7 @@ impl<T> JoinSet<T> {
     // Register the task's completion only. A budget-induced Pending from
     // Tokio's handle would represent an unrelated wake on this same slot.
     fn poll_handle(task: &mut JoinHandle<T>, waker: &Waker) -> Poll<Result<T, JoinError>> {
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         if matches!(task.task, super::Source::Driver(_)) {
             return Pin::new(&mut tokio::task::unconstrained(task))
                 .poll(&mut Context::from_waker(waker));
@@ -228,10 +228,10 @@ impl<T> JoinSet<T> {
         if self.is_empty() {
             return Poll::Ready(None);
         }
-        #[cfg(feature = "tokio")]
+        #[cfg(feature = "rt")]
         let budget = std::task::ready!(tokio::task::coop::poll_proceed(cx));
         if let Some(result) = self.try_join_next_with_id() {
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             budget.made_progress();
             return Poll::Ready(Some(result));
         }
@@ -240,7 +240,7 @@ impl<T> JoinSet<T> {
         if let Some(index) = completions.ready.pop_front() {
             drop(completions);
             isolate(|| drop(waiter));
-            #[cfg(feature = "tokio")]
+            #[cfg(feature = "rt")]
             budget.made_progress();
             Poll::Ready(Some(self.take(index)))
         } else {
