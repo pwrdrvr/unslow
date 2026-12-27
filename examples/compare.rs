@@ -8,6 +8,10 @@ use unslow::Metrics;
 mod usage;
 use usage::Usage;
 
+#[cfg(feature = "tokio")]
+#[path = "shared/caller.rs"]
+mod caller;
+
 mod stock {
     include!("shared/work.rs");
 }
@@ -137,9 +141,11 @@ fn measure(
     let p = |permille: usize| latencies[(permille * latencies.len()).div_ceil(1000) - 1];
     let cpu_seconds = (cpu.user_us + cpu.sys_us) as f64 * 1e-6;
     let wall = elapsed.as_secs_f64();
-    let (workers, owners) = after
-        .as_ref()
-        .map_or((budget, budget), |m| (m.worker_threads, m.owners));
+    let (workers, owners) = match &after {
+        Some(m) => (m.worker_threads, m.owners),
+        None if engine == "tokio-ct" => (0, 1),
+        None => (budget, budget),
+    };
     let delta = |f: fn(&Metrics) -> u64| match (&before, &after) {
         (Some(before), Some(after)) => (f(after) - f(before)).to_string(),
         _ => String::new(),
@@ -185,10 +191,10 @@ fn measure(
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    assert_eq!(
-        args.len(),
-        7,
-        "usage: compare ENGINE CASE BUDGET JOBS CLIENTS WIDTH ROUNDS"
+    assert!(
+        args.len() == 7
+            || (args.len() == 8 && matches!(args[0].as_str(), "tokio-ct" | "unslow-ct")),
+        "usage: compare ENGINE CASE BUDGET JOBS CLIENTS WIDTH ROUNDS [CALLER_EVENT_INTERVAL]"
     );
     let engine = args[0].as_str();
     let name = args[1].as_str();
@@ -213,6 +219,14 @@ fn main() {
     assert!(budget > 0 && s.jobs >= s.clients && s.clients > 0 && s.width > 0);
     assert!(case != Case::Inject || s.clients == 1);
     match engine {
+        #[cfg(feature = "tokio")]
+        "tokio-ct" | "unslow-ct" | "unslow-separate" => {
+            assert_eq!(budget, 1, "a caller drives exactly one owner");
+            let interval = args
+                .get(7)
+                .map(|arg| arg.parse().expect("invalid event interval"));
+            caller::run(engine, name, s, interval);
+        }
         "tokio" => {
             let mut b = tokio::runtime::Builder::new_multi_thread();
             b.worker_threads(budget);
@@ -248,6 +262,6 @@ fn main() {
                 || Some(rt.metrics()),
             );
         }
-        _ => panic!("use tokio, unslow1 or unslow4"),
+        _ => panic!("use tokio, unslow1, unslow4 or a caller engine (feature tokio)"),
     }
 }

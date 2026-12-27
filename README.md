@@ -14,6 +14,12 @@ Unslow reduced CPU and elapsed time by at least 5% across all six pairs
 in 34 of 128 settings. There were confirmed regressions in 35 settings,
 including two of those 34. See the [full results](compat/tokio/TABLES.md).
 
+For a single cooperative I/O worker, [driving the reactor on the
+caller](experiments/caller/README.md) reduced CPU and tail latency in
+the loopback echo test. A [synchronous-root variant](compat/tokio/DRIVER.md)
+kept the same HTTP request code. It reduced server CPU on both ping
+loads, but p99 rose at 60,000 requests/s.
+
 In [one-worker fanout](experiments/fanout/README.md), increasing the number
 of outstanding children from nine to ten per client changed Tokio's p99.9
 from 229 µs to 6.35 ms. The trace separates time before a child completes

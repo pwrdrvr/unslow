@@ -1,0 +1,10 @@
+engine,clients,interval,epoll,epoll_zero,epoll_alt,futex,futex_wake,eventfd_write,yield
+tokio,32,default,1237,617,0,98,50,7,0
+unslow-separate,32,default,37121,0,0,74,72,1,0
+unslow1,32,default,37121,0,0,143,73,1,0
+unslow-ct,32,default,1158,8,0,1158,1158,4,0
+tokio-ct,32,default,1158,8,0,1,1,4,0
+unslow-ct,32,1,36992,36992,0,5,5,0,0
+tokio-ct,32,6,6177,6177,0,1,1,0,0
+unslow-ct,32,6,6181,6181,0,6,6,0,0
+tokio-ct,32,1,37056,37056,0,1,1,0,0

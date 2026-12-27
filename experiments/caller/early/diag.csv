@@ -1,0 +1,17 @@
+engine,clients,interval,stock_polls,stock_parks,stock_remote,unslow_polls,extra_polls
+unslow-separate,8,default,0,32288,0,32776,
+unslow-ct,8,default,32799,4097,0,32799,0
+tokio-ct,8,default,32800,4097,0,,
+unslow-separate,32,default,0,31531,0,32800,
+unslow-ct,32,default,32894,1023,0,32894,0
+tokio-ct,32,default,32893,1023,0,,
+unslow-separate,1,default,0,32771,0,32769,
+unslow-ct,1,default,32771,32768,0,32771,0
+tokio-ct,1,default,32772,32769,0,,
+unslow-separate,64,default,0,31131,0,32832,
+unslow-ct,64,default,33021,31,0,33021,0
+tokio-ct,64,default,32960,0,0,,
+unslow-ct,32,1,32832,0,0,32832,0
+tokio-ct,32,6,32864,0,0,,
+unslow-ct,32,6,32876,0,0,32876,0
+tokio-ct,32,1,32864,0,0,,

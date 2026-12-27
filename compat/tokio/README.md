@@ -26,6 +26,8 @@ The [full performance comparison](PERFORMANCE.md) checks all 32 scheduler
 cases, seven Criterion measurements and eight HTTP workloads with the
 original scoring scripts. It finds substantial gains as well as
 confirmed regressions. See the [complete tables](TABLES.md).
+For one-owner services, a [separate configuration study](DRIVER.md)
+keeps the same request code and changes where the reactor runs.
 
 ## Compiled, executed and passed
 

@@ -362,3 +362,114 @@ fn index_reports_driver_even_while_polling_its_root() {
         assert_eq!(unslow::runtime::worker_index(), None);
     });
 }
+
+#[cfg(feature = "tokio")]
+#[test]
+fn a_yielding_child_leaves_room_for_socket_and_timer_progress() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+    use unslow::io::{AsyncReadExt, AsyncWriteExt};
+    use unslow::net::{TcpListener, TcpStream};
+
+    for (separate, interval) in [
+        (true, None),
+        (false, None),
+        (false, Some(1)),
+        (false, Some(6)),
+    ] {
+        let mut builder = Builder::new_current_thread();
+        if let Some(n) = interval {
+            builder.event_interval(n);
+        }
+        let rt = builder
+            .enable_all()
+            .separate_driver(separate)
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let done = Arc::new(AtomicBool::new(false));
+            let stop = done.clone();
+            let (ready, started) = oneshot::channel();
+            let spinner = spawn(async move {
+                let limit = Instant::now() + Duration::from_secs(5);
+                ready.send(()).unwrap();
+                let mut count = 0usize;
+                while !stop.load(Ordering::Acquire) {
+                    assert!(Instant::now() < limit, "timer or I/O starved");
+                    count += 1;
+                    yield_now().await;
+                }
+                count
+            });
+            started.await.unwrap();
+            let timer = spawn(tokio::time::sleep(Duration::from_millis(2)));
+            let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = socket.local_addr().unwrap();
+            let server = spawn(async move {
+                let (mut stream, _) = socket.accept().await.unwrap();
+                let byte = stream.read_u8().await.unwrap();
+                stream.write_u8(byte + 1).await.unwrap();
+            });
+            let client = spawn(async move {
+                let mut stream = TcpStream::connect(addr).await.unwrap();
+                stream.write_u8(41).await.unwrap();
+                stream.read_u8().await.unwrap()
+            });
+            assert_eq!(client.await.unwrap(), 42);
+            server.await.unwrap();
+            timer.await.unwrap();
+            done.store(true, Ordering::Release);
+            assert!(spinner.await.unwrap() > 0);
+        });
+    }
+}
+
+// One synchronous poll owns the sole lane. Only a separate reactor can let
+// a stock timer task proceed before that poll returns. In both modes a
+// sibling in the Unslow queue must wait for the caller.
+#[cfg(feature = "tokio")]
+#[test]
+fn a_blocked_caller_distinguishes_driver_progress_from_sibling_progress() {
+    for separate in [false, true] {
+        let rt = Builder::new_current_thread()
+            .enable_all()
+            .separate_driver(separate)
+            .build()
+            .unwrap();
+        let (holding, held) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let (timer, fired) = mpsc::channel();
+        let (peer, sibling) = mpsc::channel();
+        let limit = Duration::from_secs(3);
+        let outside = thread::spawn(move || {
+            held.recv_timeout(limit).unwrap();
+            if separate {
+                fired.recv_timeout(limit).expect("stock timer did not run");
+            } else {
+                assert!(matches!(fired.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            }
+            assert!(matches!(sibling.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            release.send(()).unwrap();
+            if !separate {
+                fired.recv_timeout(limit).unwrap();
+            }
+            sibling.recv_timeout(limit).unwrap();
+        });
+        let first = rt.spawn(async move {
+            let stock = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+                timer.send(()).unwrap();
+            });
+            let second = spawn(async move {
+                peer.send(()).unwrap();
+            });
+            holding.send(()).unwrap();
+            resume.recv_timeout(2 * limit).unwrap();
+            stock.await.unwrap();
+            second.await.unwrap();
+        });
+        rt.block_on(first).unwrap();
+        outside.join().unwrap();
+    }
+}

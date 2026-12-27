@@ -1,0 +1,33 @@
+--- a/src/scheduler/current_thread.rs
++++ b/src/scheduler/current_thread.rs
+@@ -133,12 +133,27 @@
+         return Poll::Ready(Turn::Stop);
+     }
+     let defer = yielded.is_some();
+-    lock(&lane.queue).finish_turn(yielded);
++    let mut q = lock(&lane.queue);
++    q.finish_turn(yielded);
++    if q.depth() == 0 {
++        // Use the same empty-queue handshake as caller_next. The last
++        // child already owns the lock needed to arm the next wake.
++        lane.receive(&mut q, true);
++        if q.depth() == 0 {
++            q.active = false;
++            q.signal_driver();
++            q.workers[0].finish();
++            let old = q.clock_waiter.replace(waker);
++            drop(q);
++            drop(old);
++            return Poll::Pending;
++        }
++    }
++    drop(q);
+     if defer {
+         return Poll::Ready(Turn::Yield);
+     }
+-    // Give Tokio a runnable task until we observe an empty lane. The
+-    // first empty turn parks without another wake or a polling timer.
++    // A real child is ready. Give Tokio another runnable turn.
+     waker.wake();
+     Poll::Pending
+ }
