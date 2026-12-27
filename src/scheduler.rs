@@ -167,6 +167,9 @@ struct Queue {
     clock_waiter: Option<std::task::Waker>,
     superseded: Vec<bool>,
     active: bool,
+    // The coordinator observed a stationary poll with no one waiting.
+    // The next publication to this active queue must also wake it.
+    watch_armed: bool,
     closed: bool,
     epoch: u64,
     epoch_start: Option<Instant>,
@@ -321,6 +324,7 @@ struct Idle {
     owners: Vec<usize>,
     position: Vec<usize>,
     armed: bool,
+    recalled: bool,
 }
 
 impl Idle {
@@ -329,7 +333,7 @@ impl Idle {
     }
 }
 
-// The coordinator sleeps indefinitely when the entire pool is idle.
+// Sleep when the pool is idle or all observed long polls have empty queues.
 // Workers have no timeout at all.
 struct Watch {
     idle: Mutex<Idle>,
@@ -345,6 +349,7 @@ impl Watch {
                 owners: (0..owners).collect(),
                 position: (0..owners).collect(),
                 armed: false,
+                recalled: false,
             }),
             available: AtomicUsize::new(owners - 1),
             signal: Condvar::new(),
@@ -364,10 +369,26 @@ impl Watch {
         // Only interrupt an indefinite park. Repeated idle/active changes
         // within a sampling interval must not restart the timer or generate
         // a coordinator wake for every externally completed request.
+        self.wake(&mut idle);
+    }
+
+    fn wake(&self, idle: &mut Idle) {
         if std::mem::take(&mut idle.armed) {
             self.signal.notify_one();
         }
     }
+
+    // Only a lane with a previously measured stall can request an
+    // immediate sample. Keep the ordinary idle-to-active timer unchanged.
+    #[cold]
+    fn recall(&self) {
+        let mut idle = lock(&self.idle);
+        if idle.armed {
+            idle.recalled = true;
+            self.wake(&mut idle);
+        }
+    }
+
     fn idle(&self, id: usize) {
         let mut idle = lock(&self.idle);
         idle.position[id] = idle.owners.len();
@@ -498,6 +519,11 @@ impl Lane {
     fn start(&self, q: &mut Queue) {
         if q.needs_helper() {
             self.helper_ready.notify_one();
+        }
+        if q.watch_armed {
+            debug_assert!(q.active);
+            q.watch_armed = false;
+            self.watch.recall();
         }
         if !q.active {
             q.active = true;
@@ -682,6 +708,7 @@ impl Lane {
                 }
                 if q.active {
                     q.burst.invalidate();
+                    q.watch_armed = false;
                     q.active = false;
                     #[cfg(feature = "rt")]
                     q.signal_driver();
@@ -1124,7 +1151,8 @@ impl Balancer {
         }
     }
 
-    fn check(&mut self, core: &Core, now: Instant) {
+    fn check(&mut self, core: &Core, now: Instant) -> bool {
+        let mut quiet = true;
         self.requests.clear();
         self.idle.clear();
         self.fallback.clear();
@@ -1132,6 +1160,7 @@ impl Balancer {
         let config = &core.config;
         for lane in &core.lanes {
             let Ok(mut q) = lane.queue.try_lock() else {
+                quiet = false;
                 continue;
             };
             if q.active && lane.pending.load(Acquire) {
@@ -1153,6 +1182,12 @@ impl Balancer {
                 }
                 continue;
             }
+            // Short jobs can publish the next admission just as a poll
+            // ends. Keep the ordinary timed checks through those gaps.
+            quiet &= stalled
+                && q.depth() == 0
+                && now.saturating_duration_since(self.observed[lane.id].since)
+                    >= config.stall.saturating_mul(8);
             let leased = q.leased(now, config.cooldown);
             if stalled {
                 if q.depth() == 0 {
@@ -1225,6 +1260,43 @@ impl Balancer {
                 Self::transfer(core, request, destination, reserve_turn, now);
             }
         }
+        quiet
+    }
+
+    // A running poll cannot benefit from another sample until it has work
+    // behind it. Under the coordinator wait mutex, recheck the observation
+    // and arm both publication paths on each active lane. Never block for a
+    // lane here: queue -> idle is the normal blocking order. A partial arm
+    // is harmless. The next publication simply finds no sleeping watcher.
+    #[cold]
+    fn arm_empty_polls(&self, core: &Core, _idle: &Idle) -> bool {
+        for lane in &core.lanes {
+            let Ok(mut q) = lane.queue.try_lock() else {
+                return false;
+            };
+            if !q.active {
+                continue; // activate() always wakes an armed coordinator
+            }
+            if q.closed
+                || q.depth() != 0
+                || !q.driver_polling
+                || q.stats.polls != self.observed[lane.id].turn
+                || q.burst.invitation.is_some()
+            {
+                return false;
+            }
+            let Ok(mut inbox) = lane.inbox.try_lock() else {
+                return false;
+            };
+            if !inbox.jobs.is_empty() {
+                return false;
+            }
+            // An injector consuming sleeping calls start() after dropping
+            // this mutex. If a driver drains it first, receive() does so.
+            inbox.sleeping = true;
+            q.watch_armed = true;
+        }
+        true
     }
 
     fn transfer(
@@ -1326,8 +1398,10 @@ impl Core {
     pub fn coordinate(&self) {
         let mut balancer = Balancer::new(self.lanes.len());
         let mut idle = lock(&self.watch.idle);
+        let mut quiet = false;
         while !self.stopping.load(Acquire) {
-            if idle.all() {
+            if idle.all() || quiet {
+                quiet = false;
                 idle.armed = true;
                 idle = self
                     .watch
@@ -1339,17 +1413,23 @@ impl Core {
                     break;
                 }
             }
-            let (guard, timeout) = self
-                .watch
-                .signal
-                .wait_timeout(idle, self.config.interval)
-                .unwrap_or_else(|e| e.into_inner());
-            idle = guard;
-            if timeout.timed_out() && !idle.all() && !self.stopping.load(Acquire) {
+            if !std::mem::take(&mut idle.recalled) {
+                let (guard, timeout) = self
+                    .watch
+                    .signal
+                    .wait_timeout(idle, self.config.interval)
+                    .unwrap_or_else(|e| e.into_inner());
+                idle = guard;
+                if !timeout.timed_out() {
+                    continue;
+                }
+            }
+            if !idle.all() && !self.stopping.load(Acquire) {
                 drop(idle);
                 self.watch.checks.fetch_add(1, Relaxed);
-                balancer.check(self, Instant::now());
+                let empty = balancer.check(self, Instant::now());
                 idle = lock(&self.watch.idle);
+                quiet = empty && !idle.all() && balancer.arm_empty_polls(self, &idle);
             }
         }
     }
@@ -1390,3 +1470,6 @@ mod cooldown_tests {
         assert!(!q.receiving(start + config.stall + config.cooldown, config));
     }
 }
+
+#[cfg(test)]
+mod quiet_tests;

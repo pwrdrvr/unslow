@@ -114,6 +114,26 @@ measurements](../compat/tokio/TURNS.md).
    timeout. The coordinator also waits indefinitely once the pool is idle.
    During an active sampling interval new bursts do not restart the timer.
 
+## Occupied workers with empty queues
+
+A blocked poll with no queued work cannot benefit from a transfer.
+The coordinator can stop periodic scans when every active owner has
+stayed in the same poll for eight times the stall threshold (4 ms by
+default), with no runnable tasks or pending offers. Short gaps keep the
+ordinary sampling interval.
+
+Before sleeping it holds the wait mutex, tries the queue and inbox locks
+without waiting, and rechecks the observation. A changed turn, contended
+lock or new work keeps the timer running. On each active owner it arms
+both the inbox notification and a flag on the queue. The next publication
+wakes a sleeping coordinator for an immediate check. If the driver drains
+the inbox before the producer can signal, the drain also checks the flag.
+An idle owner becoming active starts the ordinary timer.
+
+This changes when to look at existing evidence. The stall threshold,
+transfer rules and reserve limits still apply. See the
+[idle, blocked and late-arrival controls](../experiments/coordinator/README.md).
+
 ## When work moves
 
 A reserve can take over a whole queue, or an owner can transfer a bounded
