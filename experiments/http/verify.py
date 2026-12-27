@@ -18,6 +18,7 @@ import screen
 from oha import clients
 from proxy import long, matrix, reuse
 from wide import (
+    alternatives,
     audit,
     bulk,
     client,
@@ -204,6 +205,9 @@ def main():
     page = explore.compile_data()
     run.require(len(page["items"]) * 32 == wide_trials, "HTTP launch count on offline page")
     replication.save(page, True)
+    alternatives.summarize(alternatives.save(True))
+    explore.verify(explore.render(page))
+    print(len(page["items"]), "offline settings verified")
     print("Verified archive counts")
     for name, count in sorted(results.items()):
         print(f"{name:20} {count:>12,}")

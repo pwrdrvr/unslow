@@ -5,6 +5,10 @@ settings, including two paced controls, on the three machines.
 The [offline explorer](../EXPLORER.md) includes the later studies
 and per-launch data.
 
+The [comparison against other setups](ALTERNATIVES.md) checks each
+eligible candidate against all the controls on the other runtime
+measured with the same application and CPU allocation.
+
 The [long transfer study](TRANSFERS.md) sent 8 GiB per launch over
 128 persistent HTTP/1.1 connections. After tuning each pool for
 throughput, [Graviton3 uploads](results/arm-transfers/README.md)

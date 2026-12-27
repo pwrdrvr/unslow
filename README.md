@@ -178,6 +178,12 @@ of 128 scheduler settings reduced CPU and elapsed time by at least 5% in
 every pair on both runs. Three met every improvement target, including
 latency. The repeat had 38 settings with a confirmed regression.
 
+**[Download the HTTP explorer](https://github.com/pwrdrvr/unslow/raw/refs/heads/main/experiments/http/wide/results/unslow-http.zip)** · Unzip
+and open `unslow-http.html` in a browser. It contains 8,224 HTTP
+launches on 32-vCPU Intel, AMD and Graviton3 guests. Compare two
+randomized orders, change the stock Tokio baseline, inspect system time
+and check [connection reuse](experiments/http/EXPLORER.md).
+
 | Workload | What the measurements show |
 | --- | --- |
 | [Chains and fanout](experiments/platform/README.md#which-results-held-on-all-three-machines) | Both Unslow pools beat Tokio on all pinned four- and eight-core chain pairs on Intel, AMD and Graviton3. Both lost the single-core fanout comparisons under the same limits. |

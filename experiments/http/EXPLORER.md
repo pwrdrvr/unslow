@@ -1,6 +1,13 @@
 # Replaying the HTTP comparisons offline
 
-From the repository root, with Python 3.11 or later, run
+[Download the ZIP](https://github.com/pwrdrvr/unslow/raw/refs/heads/main/experiments/http/wide/results/unslow-http.zip), extract
+`unslow-http.html` and open it in a browser. It contains 8,224 launches
+in 257 comparisons. No dependencies are needed to view the results.
+
+[![Unslow and Tokio serving a basket request on the Intel guest](wide/results/explorer.png)](https://github.com/pwrdrvr/unslow/raw/refs/heads/main/experiments/http/wide/results/unslow-http.zip)
+
+To verify the archive and generate your own copy, run these commands
+from the repository root with Python 3.11 or later.
 
 ```sh
 python3 -B experiments/http/verify.py
@@ -10,6 +17,8 @@ python3 -B experiments/http/explore.py
 Open `experiments/http/target/unslow-http.html` in a browser. The HTML
 contains the styles, code and observations. It needs no server or
 network. The links to the raw files and methods go to GitHub.
+The verifier rebuilds the page from the raw files and checks it against
+the HTML in the ZIP, independently of compression settings.
 
 ## Where to start
 
@@ -44,6 +53,8 @@ network. The links to the raw files and methods go to GitHub.
   CPU per reply falls about 22% against 16 Tokio workers but rises 17%
   against four. Unslow served over twice the requests/s of the four-worker
   pool. Choose another setup in the list to change the Unslow side.
+  The [comparison table](wide/ALTERNATIVES.md) repeats this check across
+  the eligible workloads.
 
 ## Units and coverage
 

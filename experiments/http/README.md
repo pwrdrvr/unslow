@@ -1,5 +1,18 @@
 # HTTP through an application, a load generator and a reverse proxy
 
+**[Download the offline explorer](https://github.com/pwrdrvr/unslow/raw/refs/heads/main/experiments/http/wide/results/unslow-http.zip)**
+and open `unslow-http.html` after unzipping. [Preview and usage](EXPLORER.md)
+cover 257 configurations on the 32-vCPU guests. For the effect
+of choosing a reference, see [all measured alternatives](wide/ALTERNATIVES.md).
+
+The eight- and 32-vCPU studies together include 10,896 timed HTTP
+launches and 401,758,208 measured replies. Direct servers accepted
+exactly the requested socket count on every launch, 893,184
+connections in total. The builds with per-connection counts confirmed
+reuse on all 280,576 sockets they recorded. Pingora's separate
+upstream pool sometimes opened more origin sockets. The proxy reports
+account for those separately.
+
 Run `python3 -B experiments/http/verify.py` from the repository root to
 check the published HTTP trials, including runtime identity, socket
 counts, fixed workloads, orders, comparisons and the
