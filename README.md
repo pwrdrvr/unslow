@@ -18,6 +18,11 @@ In the [original Tokio scheduler suite](compat/tokio/PERFORMANCE.md),
 Unslow reduced CPU and elapsed time by at least 5% across all six pairs
 in 34 of 128 settings. There were confirmed regressions in 35 settings,
 including two of those 34. See the [full results](compat/tokio/TABLES.md).
+In a [repeat with the later scheduler](compat/tokio/dec27/PERFORMANCE.md),
+30 settings cleared the CPU and elapsed targets. Across both runs, 27
+cleared those two targets and three cleared every improvement threshold.
+At four workers the repeat cut chain CPU by 51.5% and p99 by 75.5%,
+while median latency rose 28.8%.
 
 Two later changes target specific costs. [External submission](experiments/admission/README.md)
 reduced CPU by 88% for large waves of short requests on a Linux guest.

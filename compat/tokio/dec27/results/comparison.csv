@@ -1,0 +1,160 @@
+suite,case,workers,original,repeat,original_cpu_wall,repeat_cpu_wall,original_losses,repeat_losses,repeated_losses
+criterion,chained_spawn,4,Within,Gain,,,,,
+criterion,ping_pong,4,Open,Within,,,,,
+criterion,spawn_many_local,4,Gain,Open,,,,,
+criterion,spawn_many_remote_busy1,4,Gain,Gain,,,,,
+criterion,spawn_many_remote_busy2,4,Gain,Gain,,,,,
+criterion,spawn_many_remote_idle,4,Loss,Gain,,,criterion_ns,,
+criterion,yield_many,4,Open,Open,,,,,
+http,downstream/4000/64,1,Loss,Open,0,0,cpu_ns/op,,
+http,downstream/4000/64,4,Loss,Loss,0,0,cpu_ns/op,cpu_ns/op,cpu_ns/op
+http,downstream/4000/64,12,Loss,Open,0,0,cpu_ns/op,,
+http,echo/4000/16,1,Open,Open,0,0,,,
+http,echo/4000/16,4,Loss,Loss,0,0,cpu_ns/op,cpu_ns/op,cpu_ns/op
+http,echo/4000/16,12,Loss,Loss,0,0,cpu_ns/op p50_ns p99_ns,cpu_ns/op p50_ns p99_ns,cpu_ns/op p50_ns p99_ns
+http,fork/10000/16,1,Loss,Loss,0,0,cpu_ns/op,cpu_ns/op,cpu_ns/op
+http,fork/10000/16,4,Loss,Loss,0,0,p50_ns p99_ns,p50_ns,p50_ns
+http,fork/10000/16,12,Loss,Open,0,0,p50_ns p99_ns,,
+http,mixed/10000/100,1,Loss,Loss,0,0,cpu_ns/op,cpu_ns/op,cpu_ns/op
+http,mixed/10000/100,4,Open,Open,0,0,,,
+http,mixed/10000/100,12,Open,Open,0,0,,,
+http,ping/15000/16,1,Loss,Open,0,0,cpu_ns/op,,
+http,ping/15000/16,4,Loss,Loss,0,0,cpu_ns/op,cpu_ns/op p99_ns,cpu_ns/op
+http,ping/15000/16,12,Loss,Loss,0,0,cpu_ns/op p50_ns,cpu_ns/op p99_ns,cpu_ns/op
+http,ping/60000/64,1,Loss,Loss,0,0,cpu_ns/op,cpu_ns/op,cpu_ns/op
+http,ping/60000/64,4,Loss,Open,0,0,cpu_ns/op,,
+http,ping/60000/64,12,Loss,Open,0,0,cpu_ns/op,,
+http,pipeline/600/24,1,Open,Inside,0,0,,,
+http,pipeline/600/24,4,Open,Open,0,0,,,
+http,pipeline/600/24,12,Open,Inside,0,0,,,
+http,relay/10000/16,1,Loss,Loss,0,0,cpu_ns/op,cpu_ns/op,cpu_ns/op
+http,relay/10000/16,4,Open,Loss,0,0,,p99_ns,
+http,relay/10000/16,12,Loss,Open,0,0,p99_ns,,
+probes,blocking,1,Open,Open,0,0,,,
+probes,blocking,2,Open,Open,0,0,,,
+probes,blocking,4,Open,Within,1,1,,,
+probes,blocking,12,Within,Open,0,0,,,
+probes,burst,1,Open,Open,0,0,,,
+probes,burst,2,Open,Open,0,0,,,
+probes,burst,4,Open,Open,0,0,,,
+probes,burst,12,Loss,Loss,0,0,cpu_ns/op p50_ns p999_ns p99_ns,cpu_ns/op,cpu_ns/op
+probes,cancel,1,Open,Open,0,0,,,
+probes,cancel,2,Gain,Open,1,1,,,
+probes,cancel,4,Gain,Gain,1,1,,,
+probes,cancel,12,Gain,Within,1,1,,,
+probes,chain,1,Loss,Loss,0,0,p50_ns,cpu_ns/op p50_ns p99_ns wall_ns/op,p50_ns
+probes,chain,2,Loss,Loss,1,1,p50_ns,p50_ns,p50_ns
+probes,chain,4,Open,Loss,1,0,,p50_ns,
+probes,chain,12,Within,Loss,1,1,,p50_ns,
+probes,cpu,1,Open,Inside,0,0,,,
+probes,cpu,2,Open,Open,0,0,,,
+probes,cpu,4,Open,Open,0,0,,,
+probes,cpu,12,Within,Within,0,0,,,
+probes,double,1,Within,Inside,0,0,,,
+probes,double,2,Loss,Loss,0,0,p50_ns,p50_ns,p50_ns
+probes,double,4,Loss,Open,0,0,p50_ns p99_ns wall_ns/op,,
+probes,double,12,Loss,Open,0,0,p999_ns p99_ns,,
+probes,earlier,1,Open,Open,0,0,,,
+probes,earlier,2,Within,Open,0,0,,,
+probes,earlier,4,Open,Open,0,0,,,
+probes,earlier,12,Open,Open,0,0,,,
+probes,frames,1,Open,Open,0,0,,,
+probes,frames,2,Open,Open,0,0,,,
+probes,frames,4,Open,Open,0,0,,,
+probes,frames,12,Open,Open,0,0,,,
+probes,handoff,1,Open,Open,0,0,,,
+probes,handoff,2,Open,Open,0,0,,,
+probes,handoff,4,Open,Open,0,0,,,
+probes,handoff,12,Open,Open,0,0,,,
+probes,idle,1,Open,Within,,,,,
+probes,idle,2,Open,Open,,,,,
+probes,idle,4,Open,Open,,,,,
+probes,idle,12,Open,Open,,,,,
+probes,inject,1,Within,Within,0,0,,,
+probes,inject,2,Open,Open,0,0,,,
+probes,inject,4,Open,Open,0,0,,,
+probes,inject,12,Loss,Loss,0,0,p99_ns,p999_ns,
+probes,lanes,1,Loss,Loss,0,0,cpu_ns/op p50_ns wall_ns/op,cpu_ns/op p50_ns p99_ns wall_ns/op,cpu_ns/op p50_ns wall_ns/op
+probes,lanes,2,Loss,Loss,0,0,cpu_ns/op p50_ns wall_ns/op,cpu_ns/op p50_ns p99_ns wall_ns/op,cpu_ns/op p50_ns wall_ns/op
+probes,lanes,4,Loss,Loss,0,0,cpu_ns/op p50_ns wall_ns/op,cpu_ns/op p50_ns p999_ns wall_ns/op,cpu_ns/op p50_ns wall_ns/op
+probes,lanes,12,Loss,Loss,0,0,cpu_ns/op p50_ns wall_ns/op,cpu_ns/op p50_ns wall_ns/op,cpu_ns/op p50_ns wall_ns/op
+probes,local,1,Open,Open,0,0,,,
+probes,local,2,Open,Open,1,0,,,
+probes,local,4,Open,Open,1,1,,,
+probes,local,12,Open,Open,1,1,,,
+probes,mixed,1,Within,Inside,0,0,,,
+probes,mixed,2,Open,Loss,0,0,,p999_ns p99_ns secondary_p999_ns secondary_p99_ns,
+probes,mixed,4,Loss,Open,0,0,p999_ns p99_ns secondary_p999_ns secondary_p99_ns,,
+probes,mixed,12,Loss,Loss,0,0,cpu_ns/op p50_ns secondary_p50_ns,cpu_ns/op,cpu_ns/op
+probes,mutex,1,Gain,Open,1,1,,,
+probes,mutex,2,Gain,Open,1,1,,,
+probes,mutex,4,Gain,Open,1,1,,,
+probes,mutex,12,Open,Gain,1,1,,,
+probes,overflow,1,Open,Open,1,0,,,
+probes,overflow,2,Open,Open,0,1,,,
+probes,overflow,4,Open,Open,1,1,,,
+probes,overflow,12,Open,Within,1,1,,,
+probes,paced,1,Loss,Loss,0,0,p50_ns secondary_p50_ns secondary_p999_ns secondary_p99_ns,secondary_p50_ns secondary_p999_ns secondary_p99_ns,secondary_p50_ns secondary_p999_ns secondary_p99_ns
+probes,paced,2,Loss,Loss,0,0,p50_ns p99_ns secondary_p50_ns secondary_p999_ns secondary_p99_ns,secondary_p50_ns secondary_p999_ns secondary_p99_ns,secondary_p50_ns secondary_p999_ns secondary_p99_ns
+probes,paced,4,Loss,Loss,0,0,p50_ns secondary_p50_ns,secondary_p50_ns,secondary_p50_ns
+probes,paced,12,Loss,Loss,0,0,p50_ns,secondary_p50_ns,
+probes,phase,1,Open,Loss,0,0,,cpu_ns/op wall_ns/op,
+probes,phase,2,Loss,Loss,1,1,delay_fraction,delay_fraction,delay_fraction
+probes,phase,4,Loss,Loss,0,0,delay_fraction,delay_fraction,delay_fraction
+probes,phase,12,Open,Loss,0,1,,delay_fraction,
+probes,ping,1,Open,Loss,0,0,,cpu_ns/op p50_ns wall_ns/op,
+probes,ping,2,Open,Loss,1,1,,p50_ns,
+probes,ping,4,Open,Loss,1,1,,p50_ns,
+probes,ping,12,Within,Loss,1,1,,p50_ns,
+probes,refresh,1,Open,Open,0,0,,,
+probes,refresh,2,Open,Open,0,0,,,
+probes,refresh,4,Open,Open,0,0,,,
+probes,refresh,12,Open,Open,0,0,,,
+probes,remote,1,Open,Open,0,0,,,
+probes,remote,2,Open,Open,0,0,,,
+probes,remote,4,Loss,Open,0,0,p999_ns,,
+probes,remote,12,Loss,Open,0,0,p999_ns p99_ns,,
+probes,renew,1,Open,Open,0,0,,,
+probes,renew,2,Open,Open,0,0,,,
+probes,renew,4,Open,Open,0,0,,,
+probes,renew,12,Open,Open,0,0,,,
+probes,selfwake,1,Open,Open,0,0,,,
+probes,selfwake,2,Open,Loss,0,0,,p999_ns,
+probes,selfwake,4,Loss,Loss,0,0,p50_ns p999_ns p99_ns,p50_ns,p50_ns
+probes,selfwake,12,Open,Loss,0,0,,p50_ns,
+probes,single,1,Inside,Inside,0,0,,,
+probes,single,2,Loss,Loss,0,0,p50_ns p999_ns p99_ns,p50_ns,p50_ns
+probes,single,4,Loss,Open,0,0,p999_ns p99_ns wall_ns/op,,
+probes,single,12,Loss,Loss,0,0,p999_ns wall_ns/op,p99_ns,
+probes,tcp,1,Loss,Loss,0,0,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op
+probes,tcp,2,Loss,Loss,0,0,cpu_ns/op,cpu_ns/op,cpu_ns/op
+probes,tcp,4,Loss,Loss,0,0,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op,wall_ns/op,wall_ns/op
+probes,tcp,12,Loss,Loss,0,0,p50_ns wall_ns/op,p99_ns,
+probes,tighten,1,Open,Open,0,0,,,
+probes,tighten,2,Open,Open,0,0,,,
+probes,tighten,4,Open,Open,0,0,,,
+probes,tighten,12,Open,Open,0,0,,,
+probes,timer,1,Open,Loss,0,0,,cpu_ns/op,
+probes,timer,2,Open,Open,0,0,,,
+probes,timer,4,Loss,Open,0,0,cpu_ns/op,,
+probes,timer,12,Loss,Open,0,0,cpu_ns/op,,
+probes,tiny,1,Loss,Open,0,0,p50_ns,,
+probes,tiny,2,Within,Gain,1,1,,,
+probes,tiny,4,Gain,Within,1,1,,,
+probes,tiny,12,Open,Within,1,1,,,
+probes,tree,1,Open,Open,1,0,,,
+probes,tree,2,Gain,Gain,1,1,,,
+probes,tree,4,Gain,Within,1,1,,,
+probes,tree,12,Gain,Within,1,1,,,
+probes,uds,1,Loss,Loss,0,0,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op
+probes,uds,2,Loss,Loss,0,0,cpu_ns/op p99_ns,cpu_ns/op p50_ns wall_ns/op,cpu_ns/op
+probes,uds,4,Open,Loss,0,0,,cpu_ns/op,
+probes,uds,12,Loss,Open,0,0,cpu_ns/op wall_ns/op,,
+probes,watchdog,1,Gain,Open,1,1,,,
+probes,watchdog,2,Gain,Gain,1,1,,,
+probes,watchdog,4,Within,Open,1,1,,,
+probes,watchdog,12,Within,Open,1,0,,,
+probes,yield,1,Open,Open,0,0,,,
+probes,yield,2,Open,Open,1,0,,,
+probes,yield,4,Open,Open,0,1,,,
+probes,yield,12,Open,Open,1,0,,,

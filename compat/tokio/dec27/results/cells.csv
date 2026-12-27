@@ -1,0 +1,160 @@
+suite,case,workers,disposition,within,regression,open,cpu_and_wall_gain,cpu_change,wall_change,p99_change,p999_change,criterion_change,over_budget,gains
+criterion,chained_spawn,4,within,1,0,0,,,,,,-34.46309,,criterion_ns
+criterion,ping_pong,4,within,1,0,0,,,,,,-16.820066,,
+criterion,spawn_many_local,4,open,0,0,1,,,,,,-9.272068,,
+criterion,spawn_many_remote_busy1,4,within,1,0,0,,,,,,-58.675521,,criterion_ns
+criterion,spawn_many_remote_busy2,4,within,1,0,0,,,,,,-75.330508,,criterion_ns
+criterion,spawn_many_remote_idle,4,within,1,0,0,,,,,,-34.137445,,criterion_ns
+criterion,yield_many,4,open,0,0,1,,,,,,-12.214281,,
+http,downstream/4000/64,1,open,2,0,2,0,22.951424,0.004753,-0.612314,,,,
+http,downstream/4000/64,4,regression,2,1,1,0,29.461457,0.011375,-0.299426,,,cpu_ns/op,
+http,downstream/4000/64,12,open,3,0,1,0,25.937516,0.002708,-0.290733,,,,
+http,echo/4000/16,1,open,1,0,3,0,26.9764,0.003912,0.618098,,,,
+http,echo/4000/16,4,regression,1,1,2,0,63.569753,-0.002505,25.057767,,,cpu_ns/op,
+http,echo/4000/16,12,regression,1,3,0,0,109.864196,0.003197,83.57828,,,cpu_ns/op p50_ns p99_ns,
+http,fork/10000/16,1,regression,1,1,2,0,16.676352,0.000286,-12.477847,,,cpu_ns/op,
+http,fork/10000/16,4,regression,1,1,2,0,-10.98239,-0.000896,71.098581,,,p50_ns,
+http,fork/10000/16,12,open,2,0,2,0,-28.516008,-0.003284,40.376641,,,,cpu_ns/op
+http,mixed/10000/100,1,regression,2,1,1,0,12.335909,0.109595,0.337136,,,cpu_ns/op,
+http,mixed/10000/100,4,open,2,0,2,0,3.505963,0.173453,0.467966,,,,
+http,mixed/10000/100,12,open,1,0,3,0,18.968956,0.535028,6.0936,,,,
+http,ping/15000/16,1,open,1,0,3,0,34.808925,-0.00412,1.355709,,,,
+http,ping/15000/16,4,regression,1,2,1,0,110.471175,-0.00167,103.212898,,,cpu_ns/op p99_ns,
+http,ping/15000/16,12,regression,1,2,1,0,111.570083,-0.000905,90.85434,,,cpu_ns/op p99_ns,
+http,ping/60000/64,1,regression,1,1,2,0,31.013295,-0.003704,19.295076,,,cpu_ns/op,
+http,ping/60000/64,4,open,1,0,3,0,1.295038,0.011055,111.454245,,,,
+http,ping/60000/64,12,open,1,0,3,0,8.554054,-0.00192,37.960202,,,,
+http,pipeline/600/24,1,within,4,0,0,0,-0.71677,-0.007205,-0.767959,,,,
+http,pipeline/600/24,4,open,3,0,1,0,1.640823,-0.014043,5.63456,,,,
+http,pipeline/600/24,12,within,4,0,0,0,2.120826,0.025623,4.102281,,,,
+http,relay/10000/16,1,regression,1,1,2,0,47.556169,0.000449,63.219066,,,cpu_ns/op,
+http,relay/10000/16,4,regression,1,1,2,0,30.391085,0.001075,234.088707,,,p99_ns,
+http,relay/10000/16,12,open,2,0,2,0,-20.677386,-0.001609,40.761692,,,,
+probes,blocking,1,open,1,0,4,0,3.829782,0.352949,-1.000628,7.835744,,,
+probes,blocking,2,open,1,0,4,0,-19.255746,-6.251618,-6.360364,0.499329,,,
+probes,blocking,4,within,5,0,0,1,-37.312719,-11.581383,-13.025554,-42.122387,,,cpu_ns/op p999_ns p99_ns wall_ns/op
+probes,blocking,12,open,4,0,1,0,-37.810103,-10.387862,-10.759981,-34.684805,,,cpu_ns/op
+probes,burst,1,open,2,0,3,0,-16.876838,-0.250107,-1.265418,41.170725,,,
+probes,burst,2,open,2,0,3,0,5.596551,0.415225,11.333125,52.653078,,,
+probes,burst,4,open,2,0,3,0,1.926876,0.15136,-6.717094,53.617338,,,
+probes,burst,12,regression,0,1,4,0,75.913615,1.579859,48.456182,21.625288,,cpu_ns/op,
+probes,cancel,1,open,0,0,5,0,4.569663,4.557731,7.789383,-1.173363,,,
+probes,cancel,2,open,4,0,1,1,-67.149571,-43.879391,-64.047985,-24.557203,,,cpu_ns/op p50_ns wall_ns/op
+probes,cancel,4,within,5,0,0,1,-84.93886,-64.022269,-69.094224,-61.889796,,,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op
+probes,cancel,12,within,5,0,0,1,-76.944178,-44.960117,-67.512765,-57.777969,,,cpu_ns/op p999_ns p99_ns wall_ns/op
+probes,chain,1,regression,0,4,1,0,39.311389,39.602541,22.055138,17.203038,,cpu_ns/op p50_ns p99_ns wall_ns/op,
+probes,chain,2,regression,4,1,0,1,-56.841994,-38.89248,-77.50316,-43.216147,,p50_ns,cpu_ns/op p999_ns p99_ns wall_ns/op
+probes,chain,4,regression,4,1,0,0,-51.485656,-30.634298,-75.468454,-35.170773,,p50_ns,cpu_ns/op p999_ns p99_ns
+probes,chain,12,regression,4,1,0,1,-52.003235,-32.257114,-77.204967,-37.268339,,p50_ns,cpu_ns/op p999_ns p99_ns wall_ns/op
+probes,cpu,1,within,5,0,0,0,-0.40836,-0.399938,-0.452598,-1.608155,,,
+probes,cpu,2,open,2,0,3,0,0.34432,-0.55027,-0.704105,-3.076988,,,
+probes,cpu,4,open,2,0,3,0,1.123596,1.124176,1.662497,3.595844,,,
+probes,cpu,12,within,5,0,0,0,-2.809323,-36.923649,-79.024416,-79.630853,,,p50_ns p999_ns p99_ns wall_ns/op
+probes,double,1,within,5,0,0,0,-0.786618,-1.042759,-0.095252,0.372059,,,
+probes,double,2,regression,0,1,4,0,-1.075874,2.212613,2.771357,25.694667,,p50_ns,
+probes,double,4,open,1,0,4,0,-5.722979,0.582135,146.128182,53.058315,,,
+probes,double,12,open,1,0,4,0,0.042062,3.628868,20.41528,65.312381,,,
+probes,earlier,1,open,4,0,1,0,-36.568194,0.00118,3.152386,16.092248,,,cpu_ns/op
+probes,earlier,2,open,4,0,1,0,-38.641115,-0.000797,-3.190481,-13.122107,,,cpu_ns/op
+probes,earlier,4,open,2,0,3,0,-41.492134,0.0004,5.341401,17.071098,,,cpu_ns/op
+probes,earlier,12,open,3,0,2,0,-38.97205,0.000981,-5.919809,1.921325,,,cpu_ns/op
+probes,frames,1,open,4,0,1,0,-1.874534,-1.901218,-40.629144,-42.653641,,,p999_ns p99_ns
+probes,frames,2,open,2,0,3,0,-1.219252,-1.094465,-51.384474,-54.578984,,,
+probes,frames,4,open,2,0,3,0,-1.095645,6.993817,-53.49989,-60.247691,,,p999_ns p99_ns
+probes,frames,12,open,2,0,3,0,0.200242,-0.284486,-51.86096,0.094221,,,p99_ns
+probes,handoff,1,open,1,0,4,0,-8.979437,-1.098719,-0.471209,48.14959,,,
+probes,handoff,2,open,2,0,3,0,-29.530804,-3.406982,-4.037039,-13.315617,,,cpu_ns/op
+probes,handoff,4,open,4,0,1,0,-37.637104,-2.099019,-1.038448,-6.283418,,,cpu_ns/op
+probes,handoff,12,open,2,0,3,0,-42.096271,-1.257824,1.869737,15.724378,,,cpu_ns/op
+probes,idle,1,within,2,0,0,,-6.127,,,,,,
+probes,idle,2,open,1,0,1,,4.8758,,,,,,
+probes,idle,4,open,1,0,1,,-13.1399,,,,,,
+probes,idle,12,open,1,0,1,,-11.73165,,,,,,
+probes,inject,1,within,5,0,0,0,0.099808,-0.005378,-54.133716,-65.617021,,,p50_ns p999_ns p99_ns
+probes,inject,2,open,3,0,2,0,-22.842285,-0.003781,-2.965584,-13.187312,,,cpu_ns/op
+probes,inject,4,open,3,0,2,0,-20.165145,-0.000566,21.586392,121.153769,,,cpu_ns/op
+probes,inject,12,regression,3,1,1,0,-22.133511,0.002074,25.889525,247.714381,,p999_ns,cpu_ns/op
+probes,lanes,1,regression,1,4,1,0,32.93509,32.929965,39.910677,9.194333,,cpu_ns/op p50_ns p99_ns wall_ns/op,
+probes,lanes,2,regression,1,4,1,0,52.396313,51.536644,36.50014,29.574415,,cpu_ns/op p50_ns p99_ns wall_ns/op,
+probes,lanes,4,regression,1,4,1,0,36.135709,40.900021,-10.818544,24.849248,,cpu_ns/op p50_ns p999_ns wall_ns/op,
+probes,lanes,12,regression,1,3,2,0,31.294274,16.222308,-7.246942,-3.692103,,cpu_ns/op p50_ns wall_ns/op,
+probes,local,1,open,1,0,4,0,2.370003,2.399063,5.344034,7.126255,,,
+probes,local,2,open,1,0,4,0,-61.143614,-35.399831,-37.915005,-6.591457,,,cpu_ns/op
+probes,local,4,open,4,0,1,1,-82.043646,-57.248405,-47.574462,-32.223127,,,cpu_ns/op p999_ns p99_ns wall_ns/op
+probes,local,12,open,3,0,2,1,-77.143751,-45.237123,-40.886356,-15.192102,,,cpu_ns/op p99_ns wall_ns/op
+probes,mixed,1,within,8,0,0,0,-0.060686,-0.059623,-0.303034,1.224968,,,
+probes,mixed,2,regression,2,4,2,0,-5.924656,7.748132,26.687577,58.552212,,p999_ns p99_ns secondary_p999_ns secondary_p99_ns,
+probes,mixed,4,open,1,0,7,0,-6.406078,3.922825,14.865903,62.652377,,,
+probes,mixed,12,regression,2,1,5,0,16.197996,-29.760554,-60.678517,-52.815455,,cpu_ns/op,
+probes,mutex,1,open,4,0,1,1,-25.405703,-25.420036,-23.924047,7.062734,,,cpu_ns/op p50_ns wall_ns/op
+probes,mutex,2,open,4,0,1,1,-80.728276,-71.16998,-69.162176,-33.649884,,,cpu_ns/op p50_ns p99_ns wall_ns/op
+probes,mutex,4,open,4,0,1,1,-75.28028,-57.498744,-61.025989,-21.695398,,,cpu_ns/op p50_ns p99_ns wall_ns/op
+probes,mutex,12,within,5,0,0,1,-85.285616,-72.382889,-73.078308,-47.256665,,,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op
+probes,overflow,1,open,4,0,1,0,-3.520166,-3.535402,-0.672113,-0.475606,,,
+probes,overflow,2,open,3,0,2,1,-53.588957,-39.825846,-38.044636,-40.682175,,,cpu_ns/op wall_ns/op
+probes,overflow,4,open,3,0,2,1,-78.429038,-57.805763,-40.28031,-37.018667,,,cpu_ns/op wall_ns/op
+probes,overflow,12,within,5,0,0,1,-77.428593,-61.220456,-55.173609,-57.802592,,,cpu_ns/op p999_ns p99_ns wall_ns/op
+probes,paced,1,regression,2,3,3,0,1.763129,0.003136,-11.403832,-2.423573,,secondary_p50_ns secondary_p999_ns secondary_p99_ns,
+probes,paced,2,regression,2,3,3,0,-26.173617,0.00372,53.802276,15.139535,,secondary_p50_ns secondary_p999_ns secondary_p99_ns,cpu_ns/op
+probes,paced,4,regression,2,1,5,0,-20.098143,0.003218,8.595829,2.225512,,secondary_p50_ns,cpu_ns/op
+probes,paced,12,regression,2,1,5,0,-23.659596,0.0044,24.287453,0.092768,,secondary_p50_ns,cpu_ns/op
+probes,phase,1,regression,4,2,0,0,5.941521,5.94206,0.302482,-0.129277,,cpu_ns/op wall_ns/op,
+probes,phase,2,regression,4,1,1,1,-15.806252,-7.957831,1.109631,2.508372,,delay_fraction,cpu_ns/op wall_ns/op
+probes,phase,4,regression,4,1,1,0,-14.69142,-6.210108,2.743705,4.327597,,delay_fraction,cpu_ns/op
+probes,phase,12,regression,4,1,1,1,-14.368877,-6.085088,1.320571,2.970981,,delay_fraction,cpu_ns/op wall_ns/op
+probes,ping,1,regression,0,3,2,0,36.709184,36.707474,8.0,5.384486,,cpu_ns/op p50_ns wall_ns/op,
+probes,ping,2,regression,4,1,0,1,-53.989484,-34.553558,-87.214912,-78.571429,,p50_ns,cpu_ns/op p999_ns p99_ns wall_ns/op
+probes,ping,4,regression,4,1,0,1,-51.932106,-32.220147,-87.045181,-83.070648,,p50_ns,cpu_ns/op p999_ns p99_ns wall_ns/op
+probes,ping,12,regression,4,1,0,1,-52.354574,-32.125733,-86.720549,-79.43611,,p50_ns,cpu_ns/op p999_ns p99_ns wall_ns/op
+probes,refresh,1,open,0,0,5,0,-1.692404,-2.104421,-2.131445,4.998222,,,
+probes,refresh,2,open,0,0,5,0,7.183667,6.400221,10.511068,0.008624,,,
+probes,refresh,4,open,0,0,5,0,5.810573,10.543906,10.051811,4.84498,,,
+probes,refresh,12,open,2,0,3,0,-1.299139,-1.856849,-9.635213,0.079015,,,
+probes,remote,1,open,2,0,3,0,-42.841128,-45.882143,-27.150518,-19.203945,,,
+probes,remote,2,open,0,0,5,0,-49.60378,-34.81707,-19.236377,-23.863163,,,
+probes,remote,4,open,1,0,4,0,-45.834829,-23.029289,-17.780878,2.257607,,,
+probes,remote,12,open,1,0,4,0,-52.942651,-34.221611,-8.599561,4.669126,,,cpu_ns/op
+probes,renew,1,open,4,0,1,0,-0.418427,-0.632221,-0.503537,-5.240794,,,
+probes,renew,2,open,0,0,5,0,-4.09352,-4.69333,-0.411889,5.570548,,,
+probes,renew,4,open,1,0,4,0,-11.685416,-8.312493,-4.409693,-12.358262,,,
+probes,renew,12,open,2,0,3,0,-8.453639,-6.071278,-6.534673,-0.064362,,,
+probes,selfwake,1,open,0,0,5,0,12.030826,12.027688,14.671265,14.652115,,,
+probes,selfwake,2,regression,1,1,3,0,-36.444146,15.689159,7.895019,38.878635,,p999_ns,
+probes,selfwake,4,regression,1,1,3,0,-64.61719,1.096638,21.568379,50.985925,,p50_ns,cpu_ns/op
+probes,selfwake,12,regression,1,1,3,0,-60.140612,8.201207,19.842425,7.766169,,p50_ns,cpu_ns/op
+probes,single,1,within,5,0,0,0,-1.18692,-1.302738,-0.212324,-0.457619,,,
+probes,single,2,regression,1,1,3,0,-1.05428,2.033862,5.223552,16.69561,,p50_ns,
+probes,single,4,open,2,0,3,0,-3.29036,1.925747,3.081231,2.745299,,,
+probes,single,12,regression,0,1,4,0,1.743161,4.42809,700.26039,20.382552,,p99_ns,
+probes,tcp,1,regression,0,5,0,0,160.758619,81.032556,101.687107,119.182034,,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op,
+probes,tcp,2,regression,0,1,4,0,81.228516,50.0625,34.451066,50.6369,,cpu_ns/op,
+probes,tcp,4,regression,0,1,4,0,9.441585,37.880485,56.36938,49.50349,,wall_ns/op,
+probes,tcp,12,regression,0,1,4,0,24.243908,50.219782,45.7618,26.125981,,p99_ns,
+probes,tighten,1,open,1,0,4,0,-5.63747,-5.711198,-7.200825,-42.73572,,,
+probes,tighten,2,open,3,0,2,0,-1.581016,-1.544636,-4.343207,-0.165188,,,
+probes,tighten,4,open,1,0,4,0,-1.351387,-1.586348,1.51771,-3.118267,,,
+probes,tighten,12,open,3,0,2,0,-3.410093,-4.324846,-8.501795,-12.958624,,,
+probes,timer,1,regression,2,1,2,0,44.414367,1.092616,8.08697,9.273924,,cpu_ns/op,
+probes,timer,2,open,2,0,3,0,-17.366694,0.730389,2.666722,1.39175,,,
+probes,timer,4,open,3,0,2,0,-24.651157,0.973913,1.00317,8.613117,,,cpu_ns/op
+probes,timer,12,open,2,0,3,0,13.279309,1.695619,3.025988,14.375826,,,
+probes,tiny,1,open,0,0,5,0,3.618127,3.6215,-1.449295,-7.141453,,,
+probes,tiny,2,within,5,0,0,1,-71.896137,-57.408204,-67.91899,-33.665194,,,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op
+probes,tiny,4,within,5,0,0,1,-66.069014,-47.393352,-63.568447,-34.144368,,,cpu_ns/op p50_ns p99_ns wall_ns/op
+probes,tiny,12,within,5,0,0,1,-71.959263,-52.474436,-57.167875,-27.01508,,,cpu_ns/op p50_ns p99_ns wall_ns/op
+probes,tree,1,open,4,0,1,0,2.103491,2.125336,-7.233014,-12.384098,,,
+probes,tree,2,within,5,0,0,1,-68.309545,-46.018858,-62.017026,-57.433271,,,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op
+probes,tree,4,within,5,0,0,1,-81.055203,-58.05879,-62.828605,-62.117349,,,cpu_ns/op p999_ns p99_ns wall_ns/op
+probes,tree,12,within,5,0,0,1,-70.414784,-36.895729,-56.944598,-57.073794,,,cpu_ns/op p999_ns p99_ns wall_ns/op
+probes,uds,1,regression,0,5,0,0,255.382024,112.864789,191.286019,201.942168,,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op,
+probes,uds,2,regression,0,3,2,0,160.763009,106.498752,94.427359,80.764635,,cpu_ns/op p50_ns wall_ns/op,
+probes,uds,4,regression,0,1,4,0,51.124024,26.110473,23.012171,20.637102,,cpu_ns/op,
+probes,uds,12,open,0,0,5,0,42.006342,26.197697,6.260468,49.528901,,,
+probes,watchdog,1,open,4,0,1,1,-58.086179,-58.063535,-54.931628,-40.066956,,,cpu_ns/op p50_ns p99_ns wall_ns/op
+probes,watchdog,2,within,5,0,0,1,-76.37562,-64.367695,-70.181457,-64.098721,,,cpu_ns/op p50_ns p999_ns p99_ns wall_ns/op
+probes,watchdog,4,open,4,0,1,1,-17.445552,-12.073197,-14.603321,-0.855342,,,cpu_ns/op wall_ns/op
+probes,watchdog,12,open,4,0,1,0,-67.645033,-55.589936,-67.448157,-60.976032,,,cpu_ns/op
+probes,yield,1,open,0,0,5,0,2.369627,2.369848,7.134093,24.722546,,,
+probes,yield,2,open,1,0,4,0,-48.850288,-8.100424,4.715165,16.695215,,,cpu_ns/op
+probes,yield,4,open,4,0,1,1,-79.278047,-36.804044,-29.6103,-11.827406,,,cpu_ns/op p99_ns wall_ns/op
+probes,yield,12,open,4,0,1,0,-77.245118,-31.342649,-30.41006,-24.287468,,,cpu_ns/op p999_ns p99_ns

@@ -1,5 +1,8 @@
 # A matched performance gate for the original Tokio clients
 
+This records the original run. The [af56442 repeat](dec27/PERFORMANCE.md)
+retains these decisions and compares both runs setting by setting.
+
 **Unslow passes the chain efficiency goal at four and twelve workers.
 It fails the cross-workload gate.** A service needs to match its own
 workload before choosing a scheduler. The same build shows large
