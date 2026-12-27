@@ -81,6 +81,15 @@ impl Core {
         Some(Loan(lane.clone()))
     }
 
+    pub(crate) fn is_replacement(&self, id: thread::ThreadId) -> bool {
+        self.lanes.iter().any(|lane| {
+            lock(&lane.queue)
+                .helpers
+                .as_ref()
+                .is_some_and(|h| h.threads.iter().any(|t| t.thread().id() == id))
+        })
+    }
+
     // Called after every lane is closed, before joining any thread.
     pub(crate) fn take_replacements(&self) -> Vec<thread::JoinHandle<()>> {
         let mut result = Vec::new();

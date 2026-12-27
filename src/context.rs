@@ -53,6 +53,22 @@ struct Admission {
 
 thread_local! {
     static CURRENT: RefCell<Option<Current>> = const { RefCell::new(None) };
+    #[cfg(feature = "tokio")]
+    static LOCAL: Cell<bool> = const { Cell::new(false) };
+}
+
+// Local tasks can't move with their scheduler. Tokio enforces this when
+// its runtime is driving the caller, but a native root has no such guard.
+#[cfg(feature = "tokio")]
+pub(crate) fn with_local<T>(f: impl FnOnce() -> T) -> T {
+    struct RestoreLocal(bool);
+    impl Drop for RestoreLocal {
+        fn drop(&mut self) {
+            LOCAL.set(self.0);
+        }
+    }
+    let _guard = RestoreLocal(LOCAL.replace(true));
+    f()
 }
 
 // Dropping a closure can run user code (notably a rejected spawn's future).
@@ -176,21 +192,25 @@ pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
 
 #[track_caller]
 pub(crate) fn block_in_place<F: FnOnce() -> R, R>(f: F) -> R {
+    #[cfg(feature = "tokio")]
+    assert!(
+        !LOCAL.get(),
+        "cannot call `block_in_place` from a `current_thread` runtime or from within a `LocalSet`"
+    );
     // A different runtime might have been entered on top of the physical
     // worker. Keep that submission context while lending the actual home.
-    let Some((physical, handle)) = inspect(|c| (c.physical.clone(), c.handle.clone())) else {
-        return f();
-    };
-    let _loan = match physical {
-        Physical::External => return f(),
-        Physical::Root => None,
-        Physical::Worker(home, index) if home.config.workers > 0 => home.lend(index, false),
-        Physical::Helper(home, index) => home.lend(index, true),
+    let current = inspect(|c| (c.physical.clone(), c.handle.clone()));
+    let _loan = match current.as_ref().map(|(physical, _)| physical) {
+        None | Some(Physical::External | Physical::Root) => None,
+        Some(Physical::Worker(home, index)) if home.config.workers > 0 => home.lend(*index, false),
+        Some(Physical::Helper(home, index)) => home.lend(*index, true),
         _ => panic!(
             "cannot call `block_in_place` from a `current_thread` runtime or from within a `LocalSet`"
         ),
     };
-    let _permit = guard(&handle, Scope::Blocking);
+    let _permit = current.as_ref().and_then(|(physical, handle)| {
+        (!matches!(physical, Physical::External)).then(|| guard(handle, Scope::Blocking))
+    });
     // Also suspend the entered Tokio budget and its blocking-context check.
     // This does not move an Unslow task onto a Tokio worker.
     #[cfg(feature = "tokio")]

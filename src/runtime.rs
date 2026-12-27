@@ -507,11 +507,13 @@ impl Runtime {
         }
         let started = std::time::Instant::now();
         self.handle.core.close();
-        let (done, wait) = std::sync::mpsc::sync_channel(1);
-        // A running worker must not wait on itself, even through the reaper.
-        if context::local_worker(&self.handle.core).is_some() {
+        // A blocking section or nested entry can hide the worker's TLS
+        // identity. A reaper would still wait on its actual thread.
+        let current = thread::current().id();
+        if self.owns_thread(current) || self.handle.core.is_replacement(current) {
             return self.shutdown_background();
         }
+        let (done, wait) = std::sync::mpsc::sync_channel(1);
         let _ = thread::Builder::new()
             .name("unslow-shutdown".into())
             .spawn(move || {
@@ -526,18 +528,24 @@ impl Runtime {
     pub fn shutdown_background(mut self) {
         self.background = true;
     }
+
+    fn owns_thread(&self, id: thread::ThreadId) -> bool {
+        #[cfg(feature = "tokio")]
+        if self
+            .driver
+            .as_ref()
+            .is_some_and(|d| d.thread.thread().id() == id)
+        {
+            return true;
+        }
+        self.threads.iter().any(|t| t.thread().id() == id)
+    }
 }
 
 impl Drop for Runtime {
     fn drop(&mut self) {
         let current = thread::current().id();
-        let background = self.background || self.threads.iter().any(|t| t.thread().id() == current);
-        #[cfg(feature = "tokio")]
-        let background = background
-            || self
-                .driver
-                .as_ref()
-                .is_some_and(|d| d.thread.thread().id() == current);
+        let background = self.background || self.owns_thread(current);
         self.handle.core.close();
         let helpers = self.handle.core.take_replacements();
         let background = background || helpers.iter().any(|t| t.thread().id() == current);
