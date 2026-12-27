@@ -1,7 +1,7 @@
 //! Explicit blocking sections. No fallback helper participates in ordinary
 //! balancing. A worker that enters a section keeps its current task pinned.
 
-use super::{Core, Lane, Queue, Ready};
+use super::{Core, Lane, Queue};
 use crate::context::{self, Scope};
 use crate::lock;
 use crate::runtime::Handle;
@@ -147,18 +147,8 @@ impl Lane {
                             task.close();
                             return Poll::Ready(());
                         }
-                        let slot = q.driver;
-                        q.workers[slot].scheduled += 1;
-                        q.push(
-                            Ready {
-                                task,
-                                epoch: 0,
-                                placed: (self.id + self.stride * slot) as u32,
-                                moved: None,
-                                isolated_root: false,
-                            },
-                            false,
-                        );
+                        let placed = self.id + self.stride * q.driver;
+                        q.requeue(task, placed);
                         self.start(&mut q);
                     }
                     return Poll::Pending;

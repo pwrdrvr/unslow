@@ -74,17 +74,7 @@ impl Queue {
         // A wake during poll can be the only reference to a task.
         // Publish it before the root can return or unwind.
         if let Some(task) = yielded {
-            self.workers[0].scheduled += 1;
-            self.push(
-                Ready {
-                    task,
-                    epoch: 0,
-                    placed: 0,
-                    moved: None,
-                    isolated_root: false,
-                },
-                false,
-            );
+            self.requeue(task, 0);
         }
     }
 }

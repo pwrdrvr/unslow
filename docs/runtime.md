@@ -80,13 +80,17 @@ measurements](../compat/tokio/TURNS.md).
    child in its hot slot. An older hot entry goes to the FIFO tail. A
    wake after suspension normally uses the most recent poll owner. The
    reciprocal wake rule below can change the next placement. A worker takes
-   at most three consecutive
-   hot entries when FIFO work is waiting. Spawning never polls the child
-   synchronously.
+   at most three consecutive hot entries when FIFO work is waiting. Spawning
+   never polls the child synchronously.
 3. The worker releases the lock before polling. A wake during a poll sets a
    bit. On `Pending` the worker can recycle its existing reference as a FIFO
    entry under the lock for the next dequeue. Concurrent wakes coalesce.
    `yield_now()` uses this path. It does not invoke the OS thread yield API.
+   At the three-turn limit, if the FIFO is empty, the worker first moves
+   the waiting hot task to the FIFO ahead of the yielding task. For example,
+   a sender can notify its only receiver and yield before a long calculation.
+   An existing FIFO entry keeps its turn. This local ordering rule does not
+   guarantee which task runs next across workers or preempt a running poll.
 4. A task that suspends without a wake gets a slot in its original owner's
    registry. This keeps even a detached task alive if it saves no waker.
    A ready leaf needs no slot. Moving work changes the next poll owner,

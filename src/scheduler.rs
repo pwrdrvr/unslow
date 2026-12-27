@@ -134,6 +134,8 @@ impl Wide {
     }
 }
 
+const HOT_LIMIT: u8 = 3;
+
 #[derive(Default)]
 struct Queue {
     live: Registry,
@@ -218,10 +220,33 @@ impl Queue {
         self.stats.max_queue = self.stats.max_queue.max(self.depth());
     }
 
+    fn requeue(&mut self, task: Job, placed: usize) {
+        // At the handoff limit the next turn belongs to the FIFO. If
+        // it was empty, don't let a fresh self-wake take that turn ahead
+        // of the only other runnable task. Preserve older FIFO work.
+        if self.streak >= HOT_LIMIT
+            && self.fifo.is_empty()
+            && let Some(peer) = self.hot.take()
+        {
+            self.fifo.push_back(peer);
+        }
+        self.workers[self.driver].scheduled += 1;
+        self.push(
+            Ready {
+                task,
+                epoch: 0,
+                placed: placed as u32,
+                moved: None,
+                isolated_root: false,
+            },
+            false,
+        );
+    }
+
     fn pop(&mut self) -> Option<Ready> {
         // Short direct hand-offs keep a child and its waiting parent hot.
         // Force a FIFO turn after three hand-offs to bound starvation.
-        if (self.streak < 3 || self.fifo.is_empty()) && self.hot.is_some() {
+        if (self.streak < HOT_LIMIT || self.fifo.is_empty()) && self.hot.is_some() {
             self.streak = self.streak.saturating_add(1);
             self.hot.take()
         } else {
@@ -401,7 +426,7 @@ impl Lane {
         } else {
             q.stats.polls.is_multiple_of(u64::from(interval))
         };
-        (q.streak >= 3 || due) && self.pending.load(Acquire)
+        (q.streak >= HOT_LIMIT || due) && self.pending.load(Acquire)
     }
 
     fn receive(&self, q: &mut Queue, parking: bool) {
@@ -578,19 +603,8 @@ impl Lane {
                 task.close();
                 return None;
             }
-            let placed = (self.id + self.stride * q.driver) as u32;
-            let driver = q.driver;
-            q.workers[driver].scheduled += 1;
-            q.push(
-                Ready {
-                    task,
-                    epoch: 0,
-                    placed,
-                    moved: None,
-                    isolated_root: false,
-                },
-                false,
-            );
+            let placed = self.id + self.stride * q.driver;
+            q.requeue(task, placed);
             self.start(&mut q);
         }
         let mut before_wait = true;
