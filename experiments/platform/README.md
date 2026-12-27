@@ -138,3 +138,40 @@ python3 -B experiments/platform/waves.py experiments/platform/results/pilot/wave
 # To collect a new width test, use a fresh clone of main on a dedicated Linux host
 bash experiments/platform/waves.sh
 ```
+
+## Does injection follow the sampling interval?
+
+In the pinned eight-worker Intel U1 rows with width 128, the 1,024
+nonoverlapping waves averaged 278–331 µs each across six processes.
+At four workers the range was 45–58 µs. For every batch export the
+eight-worker runs recorded 16.28 actual moves, dividing the sums.
+The overload threshold is 32. The coordinator can move half a queue
+after seeing overload, but some transfers can be larger than 16.
+Counts cannot tell whether a particular owner was already delayed
+before it gave up work.
+
+[The interval control](intervals.sh) keeps all 131,072 jobs and varies
+only two public builder settings. Changing the sampling interval
+changes when an active coordinator checks. Changing the threshold
+also changes how soon an ungrouped caller begins grouping. Each
+six-process block contains every combination. Each combination runs
+once in each position and follows every other combination once across
+the six blocks. The replay reports median process means for elapsed
+µs per wave, median child observation percentiles, total work and
+movement counters, and within-block ratio changes against 32 and 250 µs.
+The residual is moves minus 16 times batches. A zero residual does
+not prove that every batch moved exactly 16 tasks.
+
+On the separate [eight-vCPU pilot](results/pilot/intervals.csv), U1 at
+eight workers and threshold 32 averaged 64, 46 and 54 µs per wave at
+100, 250 and 500 µs respectively. At threshold 64 the corresponding
+figures were 64, 54 and 62 µs. There was no consistent tracking of the
+interval, and the large Intel wait did not appear here. The guest
+recorded 255 steal ticks over 8,507 total ticks, affecting 101 of 144
+processes. These observations leave the cause on Intel open.
+
+```sh
+python3 -B experiments/platform/intervals.py experiments/platform/results/pilot/intervals.csv
+# For a new dedicated Linux run
+bash experiments/platform/intervals.sh
+```

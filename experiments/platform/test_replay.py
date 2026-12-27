@@ -1,10 +1,12 @@
 """Use the retained data to check both replay and rejection of damaged runs."""
 import csv
 from itertools import permutations
+from collections import Counter
 import unittest
 from unittest.mock import patch
 
 import audit_runs as audit
+import intervals
 import waves
 
 INTEL = audit.HERE / "results" / "intel"
@@ -98,6 +100,39 @@ class Widths(unittest.TestCase):
                          ("cores", "0"), ("steal_ticks", "999999")]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 waves.validate(dict(row, **{key: bad}), spec)
+
+
+class Coordinator(unittest.TestCase):
+    def test_interval_replay(self):
+        rows = intervals.read(PILOT.with_name("intervals.csv"))
+        self.assertEqual(len(rows), 24)
+        self.assertEqual(sum(map(len, rows.values())), 144)
+
+    def test_all_positions_and_immediate_predecessors_balanced(self):
+        for case in intervals.CASES:
+            trials = [[] for _ in range(6)]
+            for t, pos, n, engine, threshold, interval in intervals.plan():
+                if case == (n, engine):
+                    self.assertEqual(pos, len(trials[t]))
+                    trials[t].append((threshold, interval))
+            for trial in trials:
+                self.assertCountEqual(trial, intervals.ARMS)
+            for position in zip(*trials, strict=True):
+                self.assertCountEqual(position, intervals.ARMS)
+            pairs = Counter(pair for trial in trials for pair in zip(trial, trial[1:]))
+            self.assertEqual(pairs, Counter(permutations(intervals.ARMS, 2)))
+
+    def test_injection_profile_stays_matched(self):
+        row = next(x for x in audit.read(INTEL / "pinned-8.csv")
+                   if x["engine"] == "unslow1" and x["profile"] == "inject")
+        row.update(mask="0,1,2,3,4,5,6,7", trial="0", position="0",
+                   threshold="32", interval_us="250")
+        spec = 0, 0, 8, "unslow1", 32, 250
+        intervals.validate(row, spec)
+        for k, value in (("interval_us", 100), ("threshold", 64), ("budget", "4"),
+                         ("polls", 200000), ("resume_changes", 1), ("width", "129")):
+            with self.subTest(key=k), self.assertRaises(ValueError):
+                intervals.validate(dict(row, **{k: value}), spec)
 
 
 if __name__ == "__main__":
