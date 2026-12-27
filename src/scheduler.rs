@@ -161,6 +161,9 @@ struct Queue {
     // Only current-thread runtimes can have multiple block_on callers
     // waiting on the same condition variable.
     caller_driving: bool,
+    // Set under this lock before a native caller sleeps. Only a broadcast
+    // under the same lock can clear it. A spurious wake may leave it set.
+    caller_waiting: bool,
     caller_submissions: u64,
     // Only the caller-owned reactor parks a Tokio adapter here.
     #[cfg(feature = "rt")]
@@ -539,7 +542,7 @@ impl Lane {
                 return;
             }
             if q.caller_driving {
-                self.signals[0].notify_all();
+                self.signal_callers(q);
             } else {
                 self.signals[q.driver].notify_one();
             }

@@ -7,15 +7,42 @@ use crate::lock;
 use crate::runtime::Handle;
 use std::future::Future;
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, Ordering::*};
+use std::sync::atomic::{AtomicU8, Ordering::*};
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 
-// Each caller has its own root and wake bit. A shared condition variable
-// covers root wakes, task arrival and release of the right to run tasks.
+// Only the caller can arm its root. A waker that arrives earlier leaves
+// READY for the caller to consume without locking or entering the kernel.
+const IDLE: u8 = 0;
+const READY: u8 = 1;
+const ARMED: u8 = 2;
 struct Root {
     lane: Weak<Lane>,
-    ready: AtomicBool,
+    state: AtomicU8,
+}
+
+impl Root {
+    fn take_ready(&self) -> bool {
+        self.state.swap(IDLE, Acquire) == READY
+    }
+
+    fn arm(&self) -> bool {
+        // The queue lock covers this transition through Condvar::wait.
+        // Never overwrite a wake between the earlier check and this CAS.
+        self.state
+            .compare_exchange(IDLE, ARMED, Relaxed, Relaxed)
+            .is_ok()
+    }
+
+    fn disarm(&self) {
+        // A task or another caller may have signalled the shared condvar.
+        // Preserve a concurrent wake of our own root.
+        let _ = self.state.compare_exchange(ARMED, IDLE, Relaxed, Relaxed);
+    }
+
+    fn mark_ready(&self) -> bool {
+        self.state.swap(READY, Release) == ARMED
+    }
 }
 
 impl Wake for Root {
@@ -24,13 +51,13 @@ impl Wake for Root {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        if !self.ready.swap(true, Release)
+        if self.mark_ready()
             && let Some(lane) = self.lane.upgrade()
         {
             // Pair with the final ready check under the queue lock. A
             // notify_one could wake a caller that cannot poll this root.
-            let _q = lock(&lane.queue);
-            lane.signals[0].notify_all();
+            let mut q = lock(&lane.queue);
+            lane.signal_callers(&mut q);
         }
     }
 }
@@ -42,11 +69,17 @@ impl Drop for Driver<'_> {
         let mut q = lock(&self.0.queue);
         q.caller_driving = false;
         q.workers[0].finish();
-        self.0.signals[0].notify_all();
+        self.0.signal_callers(&mut q);
     }
 }
 
 impl Lane {
+    pub(super) fn signal_callers(&self, q: &mut Queue) {
+        if std::mem::take(&mut q.caller_waiting) {
+            self.signals[0].notify_all();
+        }
+    }
+
     fn caller_next(&self, q: &mut Queue) -> Option<Ready> {
         // Match the pool's bounded admission of concurrent submissions.
         if q.depth() == 0 {
@@ -159,7 +192,7 @@ pub(crate) fn block_on<F: Future>(handle: &Handle, future: F) -> F::Output {
     let lane = &handle.core.lanes[0];
     let root = Arc::new(Root {
         lane: Arc::downgrade(lane),
-        ready: AtomicBool::new(true),
+        state: AtomicU8::new(READY),
     });
     let waker = Waker::from(root.clone());
     let mut cx = Context::from_waker(&waker);
@@ -175,7 +208,7 @@ pub(crate) fn block_on<F: Future>(handle: &Handle, future: F) -> F::Output {
                 q.workers[0].thread = Some(std::thread::current().id());
                 driver = Some(Driver(lane));
             }
-            if !std::mem::take(&mut child_turn) && root.ready.swap(false, Acquire) {
+            if !std::mem::take(&mut child_turn) && root.take_ready() {
                 drop(q);
                 if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
                     return Poll::Ready(output);
@@ -199,7 +232,7 @@ pub(crate) fn block_on<F: Future>(handle: &Handle, future: F) -> F::Output {
             }
             // The driver may have exited while this caller was polling its
             // root. In that case compete for ownership again instead of sleeping.
-            if q.caller_driving && !root.ready.load(Acquire) {
+            if q.caller_driving && root.state.load(Acquire) != READY {
                 if driver.is_some()
                     && before_wait
                     && let Some(park) = &handle.core.config.threads.park
@@ -210,11 +243,16 @@ pub(crate) fn block_on<F: Future>(handle: &Handle, future: F) -> F::Output {
                     before_wait = false;
                     continue;
                 }
+                if !root.arm() {
+                    continue;
+                }
+                q.caller_waiting = true;
                 q.stats.parks += 1;
                 if driver.is_some() {
                     q.workers[0].park();
                 }
                 q = lane.signals[0].wait(q).unwrap_or_else(|e| e.into_inner());
+                root.disarm();
                 if driver.is_some() {
                     q.workers[0].wake();
                     before_wait = true;
@@ -227,4 +265,37 @@ pub(crate) fn block_on<F: Future>(handle: &Handle, future: F) -> F::Output {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::*;
+
+    #[test]
+    fn readiness_can_only_be_consumed_by_the_caller() {
+        let root = Root {
+            lane: Weak::new(),
+            state: AtomicU8::new(READY),
+        };
+        assert!(root.take_ready());
+
+        // Notification after the initial check prevents sleeping.
+        assert!(!root.mark_ready());
+        assert!(!root.arm());
+        assert!(root.take_ready());
+
+        // Only the first wake of a parked caller needs to signal.
+        assert!(root.arm());
+        assert!(root.mark_ready());
+        assert!(!root.mark_ready());
+        root.disarm();
+        assert!(root.take_ready());
+        assert!(!root.take_ready());
+
+        // Unrelated signal. A later wake need not signal again.
+        assert!(root.arm());
+        root.disarm();
+        assert!(!root.mark_ready());
+        assert!(root.take_ready());
+    }
 }
