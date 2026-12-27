@@ -48,6 +48,10 @@ pub(crate) struct Lane {
     queue: Mutex<Queue>,
     inbox: Mutex<Inbox>,
     pending: AtomicBool,
+    // Independent publishers, each serialized by a lock it already holds.
+    // Transferring or draining a job never republishes an admission.
+    injected: AtomicU64,
+    local: AtomicU64,
     completed: AtomicU64,
     signals: Vec<Condvar>,
     helper_ready: Condvar,
@@ -421,6 +425,9 @@ impl Lane {
             self.pending.store(true, Release);
         }
         inbox.jobs.push(task);
+        // Only the inbox lock holder may advance this counter.
+        let injected = self.injected.load(Relaxed);
+        self.injected.store(injected + 1, Release);
         let wake = std::mem::take(&mut inbox.sleeping);
         drop(inbox);
         if wake {
@@ -588,7 +595,9 @@ impl Lane {
     }
 
     pub fn retire(&self, key: usize) {
-        self.completed.fetch_add(1, Relaxed);
+        // A task can retire on another lane. Publish its admission to
+        // readers of this RMW sequence, always on the original home.
+        self.completed.fetch_add(1, Release);
         if key == usize::MAX {
             return;
         }
@@ -754,6 +763,8 @@ impl Core {
                         inbox_interval: config.inbox_interval,
                         core: core.clone(),
                         watch: watch.clone(),
+                        injected: AtomicU64::new(0),
+                        local: AtomicU64::new(0),
                         completed: AtomicU64::new(0),
                         inbox: Mutex::new(Inbox {
                             jobs: Vec::new(),
@@ -872,6 +883,8 @@ impl Core {
         } else {
             q.stats.nested_spawns += 1;
         }
+        lane.local
+            .store(q.stats.nested_spawns + q.caller_submissions, Release);
         let driver = q.driver;
         q.workers[driver].scheduled += 1;
         lane.start(&mut q);

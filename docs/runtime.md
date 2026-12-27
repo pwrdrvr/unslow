@@ -269,6 +269,18 @@ Check `metrics().io_waits` for the number of requested waits. See the
 `Runtime::metrics()` samples owners one at a time. Treat concurrent snapshots
 as approximate. For exact totals, finish the measured work first.
 
+For repeated live reads, keep one `let view = runtime.metrics();` and call
+`view.num_alive_tasks()` or `view.spawned_tasks_count()`. Constructing a new
+snapshot also locks the queues to read the other statistics. Both live
+methods scale with the number of owners. They count admissions and
+retirements at the task's original home even when another worker runs it.
+
+The live count checks for completions before and after reading each owner's
+two admission totals. If these checks disagree twice, it locks that queue
+and inbox in that order for one sample. This protects a sleeping task's
+contribution while short jobs come and go. Owners can still change between
+samples. The result is unsuitable as a synchronization barrier.
+
 - `spawns` counts accepted tasks, including roots in the inbox.
   `nested_spawns` counts submissions from a worker of this runtime.
 - `polls` counts runnable dequeues, including cancellation processing.

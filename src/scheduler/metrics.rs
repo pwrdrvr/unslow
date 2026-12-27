@@ -1,10 +1,10 @@
 //! Keep worker accounting under the queue lock that already owns each turn.
 //! Two timestamps per busy interval avoid reading a clock per poll.
 
-use super::{Core, Queue};
+use super::{Core, Lane, Queue};
 use crate::lock;
 use crate::runtime::Metrics;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::Ordering::Acquire;
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -62,17 +62,33 @@ impl Core {
             lock(&lane.queue).fifo_only = true;
         }
     }
+}
 
-    fn task_counts(&self) -> (u64, usize) {
-        let mut spawned = 0;
-        let mut live = 0;
-        for lane in &self.lanes {
-            let q = lock(&lane.queue);
-            let accepted = q.stats.spawns + lock(&lane.inbox).jobs.len() as u64;
-            spawned += accepted;
-            live += accepted.saturating_sub(lane.completed.load(Relaxed)) as usize;
+impl Lane {
+    fn admissions(&self) -> u64 {
+        self.injected.load(Acquire) + self.local.load(Acquire)
+    }
+
+    fn live_tasks(&self) -> usize {
+        // A single subtraction in the opposite order could hide a
+        // permanent sleeper: a new task might both arrive and retire
+        // between the admission reads and the completion read. Acquire
+        // the prior completions first, then check that none intervened.
+        let mut retired = self.completed.load(Acquire);
+        for _ in 0..2 {
+            let admitted = self.admissions();
+            let after = self.completed.load(Acquire);
+            if retired == after {
+                return (admitted - retired) as usize;
+            }
+            retired = after;
         }
-        (spawned, live)
+        // Bound retries under sustained churn. Freeze both admission
+        // paths in the same order as the ordinary metrics snapshot.
+        let queue = lock(&self.queue);
+        let inbox = lock(&self.inbox);
+        let admitted = queue.stats.spawns + inbox.jobs.len() as u64;
+        (admitted - self.completed.load(Acquire)) as usize
     }
 }
 
@@ -99,17 +115,17 @@ impl Metrics {
     /// Live tasks, including queued tasks and suspended futures. Samples
     /// the owners in order, so a running pool can change during the read.
     pub fn num_alive_tasks(&self) -> usize {
-        self.source
-            .as_ref()
-            .map_or(self.live, |h| h.core.task_counts().1)
+        self.source.as_ref().map_or(self.live, |h| {
+            h.core.lanes.iter().map(|l| l.live_tasks()).sum()
+        })
     }
 
     /// Total tasks accepted since the runtime started, including submissions
     /// still waiting in an external inbox.
     pub fn spawned_tasks_count(&self) -> u64 {
-        self.source
-            .as_ref()
-            .map_or(self.spawns, |h| h.core.task_counts().0)
+        self.source.as_ref().map_or(self.spawns, |h| {
+            h.core.lanes.iter().map(|l| l.admissions()).sum()
+        })
     }
 
     /// Total submissions waiting in external inboxes. Each owner has its own.
@@ -135,9 +151,7 @@ impl Metrics {
                 .iter()
                 .map(|l| {
                     let q = lock(&l.queue);
-                    q.stats.spawns - q.stats.nested_spawns - q.caller_submissions
-                        + q.remote_wakes
-                        + lock(&l.inbox).jobs.len() as u64
+                    q.remote_wakes + l.injected.load(Acquire)
                 })
                 .sum()
         })
@@ -233,5 +247,32 @@ impl Metrics {
             .as_ref()
             .and_then(|h| h.core.driver.as_ref())
             .map_or(0, |d| d.metrics().io_driver_ready_count())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Builder;
+    use std::sync::mpsc;
+
+    #[test]
+    fn stable_counts_need_neither_admission_lock() {
+        let runtime = Builder::new_current_thread().build().unwrap();
+        let _job = runtime.spawn(std::future::pending::<()>());
+        let view = runtime.metrics();
+        let lane = &runtime.handle().core.lanes[0];
+        let (send, recv) = mpsc::channel();
+        let queue = lock(&lane.queue);
+        let inbox = lock(&lane.inbox);
+        let reader = std::thread::spawn(move || {
+            let sample = (view.num_alive_tasks(), view.spawned_tasks_count());
+            let _ = send.send(sample);
+        });
+        let observed = recv.recv_timeout(Duration::from_secs(3));
+        drop(inbox);
+        drop(queue);
+        reader.join().unwrap();
+        assert_eq!(observed.unwrap(), (1, 1));
     }
 }
