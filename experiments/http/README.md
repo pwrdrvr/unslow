@@ -17,6 +17,13 @@ Build the [offline comparison page](EXPLORER.md) with
 connection layout, check the two orders separately and download the
 individual launches for the selected comparison.
 
+**[Graviton3 uploads and proxy reuse](wide/results/arm-transfers/README.md)**
+show why worker count matters. At 32 workers, Unslow served 74% more
+uploads/s and saved 39% combined CPU. Against the fastest stock pool
+(16 workers), Unslow served 6.5–7% more at 16% less CPU, but p99.9
+rose 68–88%. With 20 clients through Pingora, even full connection
+reuse on both legs left a 75% throughput loss.
+
 **[8 GiB uploads, downloads and streaming echo](wide/results/intel-bulk/README.md)**
 on 32 Intel vCPUs used the same server with two clients, released oha
 and checked Hyper. At 32 workers, Unslow served uploads and echo faster

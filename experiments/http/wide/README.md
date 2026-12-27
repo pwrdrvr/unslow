@@ -5,6 +5,12 @@ settings, including two paced controls, on the three machines.
 The [offline explorer](../EXPLORER.md) includes the later studies
 and per-launch data.
 
+The [long transfer study](TRANSFERS.md) sent 8 GiB per launch over
+128 persistent HTTP/1.1 connections. After tuning each pool for
+throughput, [Graviton3 uploads](results/arm-transfers/README.md)
+still saved 16% combined CPU and gained 6.5–7% in rate, but p99.9
+rose 68–88%. On Intel the tuned stock pool was faster.
+
 The [Intel width check](results/intel-followup/README.md) qualifies
 the initial result. At the same 32-vCPU allowance, a smaller stock
 pool could beat the 32-worker Unslow server on echo. The basket

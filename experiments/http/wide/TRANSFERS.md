@@ -1,5 +1,12 @@
 # Confirming the upload result at different worker counts
 
+On [Graviton3](results/arm-transfers/README.md), choosing the fastest
+pool size on one order and measuring it on the other left all 16
+upload pairs ahead on both CPU and rate. With 32 Unslow workers versus
+16 Tokio workers, CPU per reply fell 16% and rate rose 6.5–7%.
+The cost was higher p99.9 in 15 of those pairs. For streaming echo,
+the selected Unslow pool saved CPU but lost throughput in 15 pairs.
+
 On [Intel](results/intel-transfers/README.md), both randomized orders
 favored Unslow at 32 workers on the two saturated workloads. Smaller
 pools had higher peak throughput. Selecting the fastest width on a

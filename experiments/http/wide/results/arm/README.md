@@ -111,7 +111,11 @@ can open a different number of connections on the two legs.
 
 The [socket counts](sockets.csv) include warmup and measurement
 together. Keep these costs in the result. The [Intel pool-key study](../intel-proxy/README.md)
-separates the two phases, on a different machine.
+separates the two phases, on a different machine. In a
+[second Graviton3 study](../arm-transfers/README.md#pingora-upstream-reuse)
+with a distinct upstream key for each client, all 20 connections on
+each leg stayed open for the full test. Unslow still served about
+75% fewer replies per second than Tokio at that concurrency.
 
 ## Scheduler and replay
 

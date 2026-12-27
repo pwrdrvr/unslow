@@ -1,0 +1,17 @@
+panel,case,before,after,total_cpu_ns_ratio,rate_ratio,p99_us_ratio,p999_us_ratio,verdict,pairs,wins,losses,omitted_wins,omitted_losses,quiet_pairs,quiet_verdict
+261227331,20,T-shared,U-shared,0.890821,0.247941,4.547172,3.84685,loss,8,0,8,0,8,8,loss
+261227331,20,T-per-client,U-per-client,0.868272,0.255032,3.446336,3.054807,loss,8,0,8,0,8,8,loss
+261227331,20,T-shared,T-per-client,1.015779,0.988173,1.00938,0.95647,other,8,0,1,0,0,8,other
+261227331,20,U-shared,U-per-client,0.990066,1.016433,0.765017,0.759539,other,8,0,1,0,0,8,other
+261227331,128,T-shared,U-shared,1.011119,0.811722,1.185769,1.341709,loss,8,0,8,0,8,8,loss
+261227331,128,T-per-client,U-per-client,0.861791,0.860689,1.15603,1.243249,loss,8,0,8,0,8,8,loss
+261227331,128,T-shared,T-per-client,1.01182,0.998858,0.983021,0.907392,other,8,0,1,0,0,8,other
+261227331,128,U-shared,U-per-client,0.862387,1.059113,0.958367,0.840804,win,8,4,1,8,0,8,win
+261227332,20,T-shared,U-shared,0.893066,0.250987,4.509987,4.036562,loss,8,0,8,0,8,8,loss
+261227332,20,T-per-client,U-per-client,0.888395,0.245658,3.56517,3.210033,loss,8,0,8,0,8,8,loss
+261227332,20,T-shared,T-per-client,1.010096,0.992529,0.994019,0.973502,other,8,0,0,0,0,8,other
+261227332,20,U-shared,U-per-client,1.004814,0.971458,0.785777,0.774167,other,8,1,1,0,0,8,other
+261227332,128,T-shared,U-shared,1.01213,0.817033,1.171544,1.553576,loss,8,0,8,0,8,8,loss
+261227332,128,T-per-client,U-per-client,0.866837,0.868321,1.101393,1.059838,loss,8,0,8,0,8,8,loss
+261227332,128,T-shared,T-per-client,1.0121,1.005151,1.00121,1.086738,other,8,0,5,0,4,8,other
+261227332,128,U-shared,U-per-client,0.86681,1.068248,0.941259,0.741365,win,8,4,1,6,0,8,win

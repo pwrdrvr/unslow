@@ -161,6 +161,7 @@ def main():
         ("intel-proxy", PROXY, "x86_64", 16, 1),
         ("intel-clients", CLIENTS, "x86_64", 16, 2),
         ("intel-transfers", TRANSFERS, "x86_64", 16, 2),
+        ("arm-transfers", TRANSFERS, "aarch64", 32, 3),
         ("intel-service", SERVICE, "x86_64", 16, 2),
         ("intel-bulk", BULK, "x86_64", 16, 2),
     ):
@@ -175,6 +176,20 @@ def main():
                 actual(folder)
             elif revision == TRANSFERS:
                 transfers.output(folder, True)
+                if name == "arm-transfers":
+                    upstream.replay(folder, True)
+                    proxy_width.replay(folder, True, True)
+                    audit.save(
+                        folder,
+                        list(audit.followup(folder, ["upstream"])),
+                        True,
+                        "followup-",
+                    )
+                    with gzip.open(folder / "upstream.jsonl.gz", "rt") as f:
+                        peer = json.loads(next(f))["binaries"]["peer"]
+                    with gzip.open(folder / f"transfers-{transfers.SEEDS[0]}.jsonl.gz", "rt") as f:
+                        app = json.loads(next(f))["binaries"]["application"]
+                    run.require(peer == app, "proxy and transfer applications differ")
             elif revision == BULK:
                 bulk.output(folder, True)
             elif revision == SERVICE:
