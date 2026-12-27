@@ -1,5 +1,11 @@
 # HTTP through an application, a load generator and a reverse proxy
 
+**[32-vCPU Intel follow-up](wide/results/intel/README.md)** · In the
+longer randomized echo test, a 32-worker Unslow server handled 43–45%
+more requests/s with 6.5–7.4% less combined CPU and 46–48% lower p99.
+The CPU advantage reversed under lighter offered load. The smaller
+guest results below use separate versions and CPU assignments.
+
 **The repeatable saving on the eight-vCPU Linux guest was server CPU for
 uploads.** With four server workers, changing the executor saved 15–17%
 of the web process CPU per successful 64 KiB upload in two runs using the

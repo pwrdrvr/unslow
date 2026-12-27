@@ -15,6 +15,8 @@ application and a basket service that calls a TCP price process. The
 in the load generator itself. The [Pingora experiment](../experiments/http/proxy/README.md)
 checks the runtime in the upstream callback of a reverse proxy. These
 studies separate server and client CPU and report tail regressions.
+The [32-vCPU Intel repeat](../experiments/http/wide/results/intel/README.md)
+uses fresh random orders and a separate longer run.
 
 The [Tokio compatibility check](../compat/tokio/README.md) runs unchanged
 application and test sources with a dependency alias. On Linux, the
