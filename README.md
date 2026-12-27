@@ -23,6 +23,11 @@ reduced eight-pair runs exceeding 500 ms from 15 of 60 to zero in an
 unchanged application. A sender switching to synchronous replies still
 needed a stall rescue.
 
+The [processor comparison](experiments/platform/README.md) retests both
+changes together. On an Intel Xeon 8488C, each pool cleared the CPU,
+throughput and latency thresholds in 10 of 21 pinned settings. Both
+won the four- and eight-core chain tests. Both lost at one core.
+
 For a single cooperative I/O worker, [driving the reactor on the
 caller](experiments/caller/README.md) reduced CPU and tail latency in
 the loopback echo test. A [synchronous-root variant](compat/tokio/DRIVER.md)
