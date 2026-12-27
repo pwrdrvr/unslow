@@ -15,7 +15,8 @@
 //! # Ok::<(), std::io::Error>(())
 //! ```
 //!
-//! Feature `tokio` supplies a separate I/O and timer driver. Use
+//! Feature `tokio` supplies I/O and timers on a dedicated pool driver
+//! or on the current-thread caller. Use
 //! `use unslow as tokio;` in the consumer module to route `tokio::spawn` here.
 //! Calls compiled against the original Tokio crate still go to Tokio.
 #![deny(unsafe_op_in_unsafe_fn)]

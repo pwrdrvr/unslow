@@ -285,7 +285,7 @@ impl Builder {
         self
     }
 
-    /// Enable the separate Tokio I/O and time driver when compiled with
+    /// Enable the Tokio I/O and time driver when compiled with
     /// feature `tokio`. Without the feature, there are no drivers to enable.
     pub fn enable_all(&mut self) -> &mut Self {
         #[cfg(feature = "tokio")]

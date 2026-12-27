@@ -1,5 +1,10 @@
 # What locality buys
 
+See the [newer runtime measurements](compatibility/README.md) and
+[Tokio compatibility report](../compat/tokio/README.md) for the expanded
+API and caller-driven reactor. The three-host data below remain tied to
+their original revision.
+
 The multi-owner chain and fanout results are the strongest reason to use this
 scheduler. On all three Linux hosts, with four or eight CPUs allowed, both
 Unslow configurations used less CPU per job, processed more jobs per second

@@ -6,7 +6,7 @@ until it is designated the new driver. Workers never search for work.
 A worker that just completed an invited batch can ask the named source
 for the next pair from that same batch before parking.
 
-## Provisioning
+## Pool provisioning
 
 Let `B` be `cpu_budget` and `W` be the physical worker count.
 The default `B` is the process's available parallelism. Setting just
@@ -29,6 +29,25 @@ quota. A still-running poll and its replacement may overlap. Account for the
 caller, one coordinator for pools larger than one worker, the optional Tokio
 driver thread and any blocking work separately. Compare CPU per useful job
 as well as wall time. See [measurements](../evidence/README.md).
+
+### Caller-driven runtimes
+
+`Builder::new_current_thread()` creates one logical owner and no scheduler
+threads. `Runtime::block_on` drives that queue. The root can borrow local
+state and runs on the caller. A queued task sees `worker_id() == Some(0)`.
+Concurrent callers can drive their own roots, but just one at a time can
+run queued tasks. Returning or unwinding relinquishes that right. Outside
+`Runtime::block_on` calls the queue can retain ready work indefinitely.
+Calling `Handle::block_on` alone only polls its root.
+
+With feature `tokio`, the caller also drives a Tokio current-thread reactor.
+One internal Tokio future polls Unslow jobs from the same owner queue.
+The queue publishes its idle waker under the queue lock, then signals it
+after unlocking. Tokio controls reactor turns, caller handoff and virtual
+time. A busy child can still delay another task or a timer. Use
+`separate_driver(true)` with enabled I/O or time to run the reactor on its
+own thread if independent progress matters. A paused clock requires the
+caller-driven reactor and the `test-util` feature.
 
 ## From admission to completion
 
@@ -165,8 +184,8 @@ protecting previously moved tasks from bouncing back.
 
 ## Optional single-owner I/O batching
 
-With the `tokio` feature, `enable_io()` or `enable_all()` starts a dedicated current-thread
-Tokio driver. By default it wakes workers immediately and goes straight
+On a pool with the `tokio` feature, `enable_io()` or `enable_all()` starts a
+dedicated Tokio driver. By default it wakes workers immediately and goes straight
 back to servicing readiness. This can be expensive with one queue owner
 and many concurrent socket exchanges.
 
@@ -203,8 +222,16 @@ as approximate. For exact totals, finish the measured work first.
   wakes on a new owner are local unless moved again.
 - `parks` counts condition waits. It cannot substitute for OS context
   switches or system calls. `coordinator_checks` counts active scans.
-- `num_workers()` returns `worker_threads`, including parked reserves and
-  excluding the coordinator, I/O driver and blocking pool.
+- `num_workers()` includes parked reserves and excludes temporary helpers,
+  the coordinator, I/O driver and blocking pool. On a current-thread runtime
+  it reports one logical worker while `worker_threads` is zero.
+
+The public fields are snapshots. Live metric methods can observe changes
+after the snapshot. With `--cfg tokio_unstable` and feature `tokio`, the
+optional task hooks and poll-time histogram observe Unslow jobs. Some
+metrics have no equivalent event. For example, a transfer to a named
+recipient does not increment a Tokio work-steal counter. See the
+[unchanged upstream tests](../compat/tokio/README.md) for the known gaps.
 
 ## Cancellation and shutdown
 
@@ -218,7 +245,9 @@ pending tasks. `detach_all` disassociates even racing completion signals.
 Dropping the runtime stops new submissions, closes queues and drains
 suspended tasks. A stale handle returns a cancelled join. User destructors
 run outside scheduler locks. Drop normally waits for worker threads. Drop
-on one of this runtime's workers avoids joining itself. `shutdown_background`
+on one of this runtime's workers or helpers avoids joining itself.
+`shutdown_timeout` limits the wait for workers after synchronous cancellation.
+`shutdown_background`
 skips the thread joins, although cancelling idle futures can still run
 their destructors on the caller. A poll that never returns cannot be
 forcibly cancelled. Do not rely on abort to interrupt blocking calls.
@@ -229,8 +258,13 @@ joining and cancellation transfer ownership of a task's data.
 
 With the `tokio` feature, `enable_io()` enables socket readiness and
 `enable_time()` enables timers. Calling both in either order is equivalent to
-`enable_all()`. The enabled services share one current-thread Tokio runtime
-on a separate thread. Workers and the caller of `block_on` enter its context.
+`enable_all()`. On a pool the enabled services normally share one
+current-thread Tokio runtime on a separate thread. Workers and the caller of
+`block_on` enter its context. Feature `full` keeps this context even if both
+services are off, including cooperative budgets for Tokio channels. A pool
+with the lighter `tokio` feature and both services off can run without a
+driver. The experimental `enable_alt_timer()` uses a one-worker Tokio
+pool for the driver and cannot combine with I/O batching.
 A module using `use unslow as tokio;` resolves `tokio::spawn`
 and `tokio::task::JoinSet` to Unslow. Dependency code already compiled
 against Tokio, and explicit `::tokio::spawn` in a crate using both, use
@@ -262,10 +296,32 @@ long-lived guard continue to cycle among owners. Only a root polled by
 submissions into a burst.
 
 `task::spawn_blocking`, `Runtime::spawn_blocking` and `Handle::spawn_blocking`
-use the driver's blocking pool, return Tokio handles and install an Unslow
-submission context inside the closure. Runtime shutdown lets already-started
+use a Tokio blocking pool, created on first use for a pool without a driver.
+They return Unslow join handles and install an Unslow submission context
+inside the closure. Runtime shutdown lets already-started
 blocking closures finish independently. A blocking closure can outlive the
 Unslow runtime. The core supports `Send + 'static` spawned futures with
 `Send + 'static` outputs. `block_on` accepts borrowed and non-`Send` futures
-on the calling thread. There is no `LocalSet`, `block_in_place` or
-`#[tokio::main]` replacement.
+on the calling thread. `LocalSet` and `LocalRuntime` use Tokio for local
+tasks. A `JoinSet` can wait on both local and Unslow tasks. For
+`#[tokio::main]` or `#[tokio::test]`, rename the application dependency to
+`tokio` as shown in the [setup example](../README.md). The macro expansion
+then builds an Unslow runtime.
+
+### Explicit synchronous sections
+
+On a pool, `task::block_in_place` runs a borrowed closure on the calling
+thread. The enclosing future remains in its poll. A worker first lends
+its physical owner's queue to an available reserve. If no reserve exists,
+the pool can start a helper, reusing it on later calls. The queue lock
+serializes registration with shutdown. If a watchdog already replaced the
+worker, it need not lend the queue again. Returning restores the previous
+context and cooperative budget, including on unwind. A helper already in
+another poll may finish it independently.
+
+The number of helpers depends on simultaneous explicit blocking sections.
+Do not use the worker budget as a limit on that number. Prefer bounded
+admission for large blocking workloads. Blocking in place is rejected on
+the current-thread caller and its tasks, on the dedicated reactor and in
+a local task set. A dependency calling the original Tokio function cannot
+initiate this queue handoff.

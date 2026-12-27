@@ -1,0 +1,31 @@
+[
+  {
+    "args": [
+      "--test"
+    ],
+    "arm": "stock",
+    "benchmarks": [
+      "many_signals"
+    ],
+    "exit": 0,
+    "kind": "bench",
+    "output_sha256": "ffd55d56b31430b04e1013ef860f03d01a8cf8f499ee4edbca64783174437aac",
+    "seconds": 0.003,
+    "status": "passed",
+    "target": "signal"
+  },
+  {
+    "args": [
+      "--test"
+    ],
+    "arm": "owner",
+    "end": "Gnuplot not found, using plotters backend\nTesting many_signals\n",
+    "error": "exit 'timeout'",
+    "exit": "timeout",
+    "kind": "bench",
+    "output_sha256": "40666577a97581b969d6fb9c3cd64fc720a7368d38822cec712e49358a04d627",
+    "seconds": 45.053,
+    "status": "failed",
+    "target": "signal"
+  }
+]

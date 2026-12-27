@@ -1,6 +1,6 @@
 # Who owns a task?
 
-A spawn allocates one [task](../src/task.rs) in an `Arc`. Its address stays
+An Unslow spawn allocates one [task](../src/task.rs) in an `Arc`. Its address stays
 fixed until the future is dropped. Queues, wakers, handles and the suspended
 task registry can keep it alive. Only the thread that owns the poll right
 can access the future. This distinction lets a `Send` future move to another
@@ -82,6 +82,12 @@ replaces the signal queue so a late signal cannot address a reused slot.
 [Lifecycle tests](../tests/lifecycle.rs) force replacement callbacks to
 complete a task reentrantly.
 
+An Unslow handle can also wrap a local task or a blocking job running on
+Tokio. For those handles the underlying Tokio task owns execution, waking
+and cancellation. Polling converts its outcome into the same result and
+error types. A single set can wait for jobs from either source. The
+state machine above applies to tasks on Unslow queues.
+
 ## Limits and checks
 
 The executor contains unwinding panics from polling, dropping the future
@@ -90,6 +96,11 @@ pending outcome. A second panicking payload during error disposal can be
 intentionally leaked. Rust's aborting panic mode, process termination and
 a destructor that itself panics while unwinding cannot be recovered this
 way. A permanently blocked poll cannot be interrupted.
+
+Isolating a panic in a foreign waiter's wake or drop callback is observable.
+Four tests in the [compatibility inventory](../compat/tokio/README.md)
+expect the callback panic to escape. The executor keeps the other tasks
+running but cannot guarantee a broken waiter will observe the result.
 
 The [Linux sanitizer report](../evidence/sanitizers/README.md) includes an
 unresolved ThreadSanitizer warning in socket registration with the optional

@@ -5,6 +5,11 @@ inherits its parent's queue. An external wake returns to that queue. Idle
 workers wait on condition variables. A coordinator only intervenes on observed
 queue pressure, queue age, or a stalled poll with work waiting behind it.
 
+The [Tokio compatibility check](compat/tokio/README.md) runs unchanged
+application and test sources with a dependency alias. On Linux, 1,543
+of 1,557 cases passed. The [matched comparison](evidence/compatibility/README.md)
+includes CPU, throughput and tail regressions as well as wins.
+
 See the [scheduling policy](docs/runtime.md), [task and wake protocol](docs/tasks.md),
 [measurements and regressions](evidence/README.md),
 [CPU scaling study](regression/studies/scaling/README.md) and
@@ -65,21 +70,54 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-If your entire application only uses the supported surface, Cargo can make
-the alias for you. With the following dependency instead of the one above,
-omit `use unslow as tokio;` and keep the explicit runtime builder.
+To keep existing application imports and entry points, give the dependency
+the name `tokio` in Cargo. This configuration also enables file, process
+and signal support and a Tokio context for cooperative channel budgets.
 
 ```toml
 [dependencies]
-tokio = { package = "unslow", git = "https://github.com/pwrdrvr/unslow.git", features = ["tokio"] }
+tokio = { package = "unslow", git = "https://github.com/pwrdrvr/unslow.git", features = ["full"] }
 ```
 
+The same application body works with crates.io Tokio 1.55.0.
+
+```rust
+#[tokio::main(flavor = "multi_thread", worker_threads = 4)]
+async fn main() {
+    let task = tokio::spawn(async {
+        let child = tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            21
+        });
+        2 * child.await.unwrap()
+    });
+    assert_eq!(task.await.unwrap(), 42);
+}
+```
+
+An explicit `worker_threads(4)` gives four workers and four owners. The
+default pool allocates four workers per available CPU and one owner per
+CPU. Reserves park until needed. A 25% busy target describes how many
+workers normally poll. It does not throttle the process to 25% CPU.
+
+### What runs where
+
 The [same loopback application](examples/shared/round_trip.rs) is compiled with
-both imports in [the compatibility test](tests/compatibility.rs). The optional
-driver runs a stock current-thread Tokio runtime on a separate OS thread for
-sockets and timers. Code compiled against stock `::tokio::spawn`, including in
-third-party dependencies, still schedules on Tokio. Entering a driver context
-does not change that. Use an explicit builder instead of `#[tokio::main]`.
+both imports in [the compatibility test](tests/compatibility.rs). The
+[placement checks](compat/tokio/identity.rs) distinguish Unslow jobs from
+driver tasks, including under `#[tokio::main]` and `#[tokio::test]`.
+
+| Code path | Executor |
+| --- | --- |
+| Aliased `tokio::spawn`, `Handle::spawn`, `Runtime::spawn`, `JoinSet::spawn` | Unslow owner queues |
+| Pool sockets, timers and dependency calls compiled against crates.io Tokio | A dedicated Tokio driver, normally one thread |
+| `new_current_thread()` | One caller of `Runtime::block_on` at a time drives the Unslow queue. With Tokio enabled it also drives the reactor. |
+| `LocalSet`, `LocalRuntime::spawn_local` | Tokio polls the local futures on their caller. Ordinary aliased spawns still go to Unslow. |
+| `spawn_blocking` | Tokio's blocking pool, with the originating Unslow handle entered |
+
+Changing one dependency name leaves transitive dependencies on their
+original executors. A stock Tokio handle alone cannot redirect their spawns.
+See [the compatibility inventory and exceptions](compat/tokio/README.md).
 
 A framework can run its own connection task on the dedicated Tokio thread.
 Application code called there can use the Unslow alias to spawn work on
@@ -99,10 +137,17 @@ runtime and its optional driver. Drop nested guards in reverse order.
 `tokio::task::JoinSet` under this alias uses Unslow tasks and a completion
 queue. Dropping it aborts unfinished tasks. `abort_all` leaves the results
 available to `join_next`, while `detach_all` lets the tasks finish independently.
-With either driver enabled, `tokio::task::spawn_blocking` delegates to the driver's
-blocking pool and returns a stock Tokio join handle. An alias-based spawn
-inside the closure submits back to Unslow. A started blocking closure cannot
-be interrupted by aborting its handle.
+`tokio::task::spawn_blocking` returns an Unslow join handle around the
+blocking job. Aborting the handle cannot interrupt a started closure.
+Pool workers can use `task::block_in_place` for a synchronous section that
+borrows local state. Unslow lends the queue to a reserve or starts a reusable
+replacement. Calling it on a current-thread runtime or in a local set panics.
+
+With `new_current_thread()`, queue processing pauses between calls to
+`Runtime::block_on`. A handle's `block_on` drives its own root future only.
+Use `separate_driver(true)` for independent timer and socket progress.
+The optional `test-util` feature supports virtual time on the caller-driven
+reactor, including `start_paused(true)`.
 
 For sustained socket traffic on a single queue owner, the optional
 `io_batching(true)` builder setting lets the driver briefly wait while
