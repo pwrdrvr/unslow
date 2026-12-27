@@ -28,6 +28,13 @@ while median latency rose 28.8%.
 
 ## Admission, replies and migration
 
+[Direct submissions from a `block_on` caller](../experiments/roots/README.md)
+can benefit from grouping or spreading, depending on task cost. Across
+128 independent jobs at eight owners, turning grouping off reduced elapsed
+time by 17.5% for 18,000 rounds of arithmetic per task. With just 32
+rounds, it used 9.35 times as much CPU per job. Grouping stays on by
+default.
+
 [External submission](../experiments/admission/README.md)
 reduced CPU by 88% for large waves of short requests on a Linux guest.
 Some smaller, expensive waves used more CPU. [Peer recovery](../experiments/peers/RECOVERY.md)

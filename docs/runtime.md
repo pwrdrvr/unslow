@@ -81,9 +81,13 @@ measurements](../compat/tokio/TURNS.md).
    it grows with the number issued per owner, up to the smaller of 32 and
    the overload threshold. A sampling interval of at least the queue delay
    (default 500 µs) clears the history. A synchronous `enter()` keeps
-   round-robin placement. During `Runtime::block_on`, a caller
-   issuing at least the overload threshold of submissions in a single poll
-   switches to groups of up to 32 per owner, also for the next poll.
+   round-robin placement. In `Runtime::block_on` or `Handle::block_on`,
+   a pool caller issuing at least the overload threshold of submissions
+   in a single poll switches to groups of up to the smaller of 32 and
+   the threshold, also for the next poll. Set
+   [`block_on_batching(false)`](../experiments/roots/README.md) to
+   continue cycling among owners even during a burst. This leaves the
+   threshold for splitting queues unchanged.
    Each task is published immediately. The owner swaps its empty buffer
    with the incoming batch under a short mutex and drains it privately.
    An unbounded self-waker cannot crowd out external work. The driver
@@ -388,9 +392,10 @@ worker ID, but still cannot call `block_on`. Dropping the guard restores
 the previous contexts, including during unwinding.
 
 Synchronous entry has no poll boundary. External spawns made under a
-long-lived guard continue to cycle among owners. A root polled by
-`Runtime::block_on` or `Handle::block_on` uses the poll boundary for
-grouping. Unentered producers use the pending inbox observations above.
+long-lived guard continue to cycle among owners. With the default
+`block_on_batching(true)`, a pool root uses the poll boundary for
+grouping. An intervening poll with no submissions clears the hint.
+Unentered producers use the pending inbox observations above.
 
 `task::spawn_blocking`, `Runtime::spawn_blocking` and `Handle::spawn_blocking`
 use a Tokio blocking pool, created on first use for a pool without a driver.

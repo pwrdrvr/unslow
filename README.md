@@ -97,6 +97,11 @@ For comparison, `.cpu_budget(4).threads_per_cpu(1)` creates four workers
 for the same four owners. The [configuration guide](docs/runtime.md)
 shows how the multiplier, physical threads and busy target interact.
 
+If your `block_on` caller submits a large wave of expensive, independent
+jobs, try [`.block_on_batching(false)`](experiments/roots/README.md).
+It spreads those submissions across owners. Leave grouping enabled for
+small jobs. The async body and nested task placement stay the same.
+
 ## What runs where
 
 The [same loopback application](examples/shared/round_trip.rs) is compiled with

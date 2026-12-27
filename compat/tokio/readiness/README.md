@@ -106,6 +106,12 @@ send jobs 17 through 24 to one owner at 16, while 32 spreads all 24.
 The [runtime guide](../../../docs/runtime.md#from-admission-to-completion)
 describes why changing this single value changes several mechanisms.
 
+A [follow-up with the original reader](../../../experiments/roots/README.md#a-socket-read-and-24-independent-calculations)
+held the threshold at 16 and disabled caller grouping. Whole-wave
+p50 fell 31% for outside submissions, while read p50 rose 75%.
+The follow-up uses `both` for the two builder settings. Here it
+refers to the lower threshold and a reader running on the driver.
+
 Stock placement of the bounded reader alone reduced worker read p99 in
 all eight pairs, by a median 98.3%. Outside, it reduced read p99 in
 seven. Even with zero wake-to-poll intervals over 1 ms, **671** outside
