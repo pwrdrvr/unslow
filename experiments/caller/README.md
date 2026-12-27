@@ -109,6 +109,28 @@ The experiment used all six orders of base, patch and stock per setting.
 The release clock and caller suites each passed 50 repetitions on the
 patch. The timings contain no driver counter or syscall instrumentation.
 
+### Can we drop the pool signal on an idle caller?
+
+**Yes, when the reactor adapter has registered a waker.** The waker is
+taken under the queue lock and signalled outside it. The worker condition
+variable has no waiter in that mode. Native callers still share their
+condition variable, and pool workers still get their usual notifications.
+The [wake test](../../tests/current_thread.rs) alternates a sleeping
+child and a fresh external submission for 32 rounds.
+
+The isolated [trace](wakes/trace.csv) held the epoll count fixed and
+changed whole-process futex wakes from 36,870 to 5 at one pinned client,
+4,616 to 5 at eight, 1,158 to 5 at 32, and 42 to 5 at 64. The
+[adapter counters](wakes/diag.csv) still show the empty turn. This
+change is independent of the early-registration experiment.
+
+In [144 untraced launches](wakes/processes.csv), all 12 pairs with one
+client improved CPU, rate and p99. Median paired CPU fell 6.2% pinned
+and 5.4% on the open mask. CPU changes at higher concurrency ranged
+from −1.4% to +1.1% by setting. At eight clients on the open mask,
+p99 and p99.9 rose 8.0% and 14.5%. Tokio still had the lowest
+single-client median CPU in both masks. [All changes](wakes/medians.csv).
+
 ## Reproduce on Linux
 
 The library is the source at [2663b42](https://github.com/pwrdrvr/unslow/tree/2663b425d23f4fef44047ab4f72e0c92992dfe8e)
@@ -156,6 +178,7 @@ python3 -B run.py --report results/timing.csv | diff -u results/medians.csv -
 python3 -B run.py --report results/intervals.csv | diff -u results/sweep.csv -
 python3 -B run.py --paired results/timing.csv | diff -u results/pairs.csv -
 python3 -B variants.py early/processes.csv | diff -u early/medians.csv -
+python3 -B variants.py wakes/processes.csv | diff -u wakes/medians.csv -
 ```
 
 To try early registration, export this revision to a disposable copy,
@@ -163,3 +186,7 @@ apply `early/park.patch` at its repository root with `git apply`, and
 build a second ordinary release example. Pass the two binaries to
 `python3 -B experiments/caller/variants.py target/caller/early.csv --builds BASE PATCHED`
 from the original repository. The stock control uses the first binary.
+Use revision `0d27414` for that baseline. To test a second change,
+replace the patched executable with its build in the same command.
+Use `python3 -B experiments/caller/observe.py wakes BASE CANDIDATE`
+for separate traces at all four client counts.

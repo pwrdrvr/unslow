@@ -22,9 +22,10 @@ class TurnChecks(unittest.TestCase):
                 turns.parse_calls(bad)
 
     def test_no_compatibility_difference_can_be_hidden_by_total(self):
-        source = Path(__file__).parent / "results/turns/tests.jsonl.gz"
-        rows = list(turns.read(source))
-        self.assertEqual(turns.compare_tests(rows), {"ok": 1543, "FAILED": 12, "timeout": 2})
+        for study in ("turns", "reactor"):
+            source = Path(__file__).parent / "results" / study / "tests.jsonl.gz"
+            rows = list(turns.read(source))
+            self.assertEqual(turns.compare_tests(rows), {"ok": 1543, "FAILED": 12, "timeout": 2})
         with self.assertRaises(ValueError):
             turns.compare_tests(rows[:-1])
         cells = next(r["cases"] for r in rows if r["target"] == "join_handle_panic")

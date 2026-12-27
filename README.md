@@ -19,6 +19,9 @@ caller](experiments/caller/README.md) reduced CPU and tail latency in
 the loopback echo test. A [synchronous-root variant](compat/tokio/DRIVER.md)
 kept the same HTTP request code. It reduced server CPU on both ping
 loads, but p99 rose at 60,000 requests/s.
+[Bounding reactor deferrals](compat/tokio/TURNS.md) improved caller CPU
+and p99 on groups of yielding tasks. Tokio still used about half as much
+CPU on that workload.
 
 In [one-worker fanout](experiments/fanout/README.md), increasing the number
 of outstanding children from nine to ten per client changed Tokio's p99.9

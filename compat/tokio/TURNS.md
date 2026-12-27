@@ -70,6 +70,34 @@ passes, 12 failures and two timeouts were identical. These are the
 [known exceptions](README.md#all-14-differences). The two new turn tests
 are separate.
 
+## Repeat with both reactor changes
+
+The [second change](../../experiments/caller/README.md#can-we-drop-the-pool-signal-on-an-idle-caller)
+skips a redundant worker notification when the sole Tokio adapter
+has already parked its waker. Repeating the same 144 launches with both
+changes reduced yield and manual-wake CPU by 72.1% and 72.8%. The
+corresponding p99 changes were −69.2% and −71.0%. Timer CPU was up
+4.3% and Unix stream CPU up 4.3%. All rows are retained, including
+26 windows with guest steal ticks. This is a separate series against
+the same baseline. The two series cannot measure the isolated effect
+of changing just the notification.
+
+Both self-wake programs produced 18,002 epoll calls again. The timer
+trace fell from 1,010 futex calls to nine. Tokio still used about half
+the CPU per operation on both yield and manual wake. Its yield process
+had a median 5.5 ms system and 63.9 ms user time, compared with
+5.5 ms system and 126.3 ms user on Unslow.
+
+The [test inventory](results/reactor/tests.jsonl.gz) matched at the
+individual case level. Seven independent engine-identity checks passed,
+as did 97 default, 126 Tokio-feature and 136 all-feature tests, the
+last in both debug and release. The caller, clock and turn suites each
+passed 80 additional release runs.
+
+[Repeat launches](results/reactor/probes.jsonl.gz) ·
+[All deltas](results/reactor/table.csv) · [Traces](results/reactor/calls.csv) ·
+[Digests](results/reactor/programs.json)
+
 ## Replay
 
 Use the pinned source directory from the [compatibility setup](README.md).
@@ -80,15 +108,16 @@ of the upstream source since replay imports its measurement checks.
 ```sh
 u=compat/tokio
 src=target/parity/source
-d="$u/results/turns"
-python3 -B "$u/turns.py" check-tests --data "$d/tests.jsonl.gz"
-python3 -B "$u/turns.py" report --source "$src" --before "$u/results/driver" \
-    --after "$d" --data "$d/probes.jsonl.gz" | diff -u "$d/table.csv" -
+for d in "$u/results/turns" "$u/results/reactor"; do
+    python3 -B "$u/turns.py" check-tests --data "$d/tests.jsonl.gz"
+    python3 -B "$u/turns.py" report --source "$src" --before "$u/results/driver" \
+        --after "$d" --data "$d/probes.jsonl.gz" | diff -u "$d/table.csv" -
+done
 ```
 
 To compare fresh builds on Linux, use `0d27414` as the earlier runtime.
 Build both clients with the same runner, lock and compiler. Use the
-revision introducing this document for the isolated change. Run `audit.py`
+revision `f7b0024` for the isolated change. Run `audit.py`
 with `--arms owner --timeout 30` on the new tree to check test coverage.
 It exits nonzero for the retained failures. Use `check-tests` on the
 resulting `cases.jsonl`.

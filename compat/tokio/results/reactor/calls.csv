@@ -1,0 +1,13 @@
+arm,case,rounds,ops,samples,secondary,epoll_wait,epoll_pwait,poll,read,write,futex,sched_yield
+after,chain,1000,1000,1000,0,84,0,1,7,3,9,0
+after,selfwake,1000,64000,64000,0,18002,0,1,7,3,9,0
+after,timer,1000,64000,64000,0,4013,0,1,7,3,9,0
+after,yield,1000,64000,64000,0,18002,0,1,7,3,9,0
+before,chain,1000,1000,1000,0,84,0,1,7,3,10,0
+before,selfwake,1000,64000,64000,0,514002,0,1,7,3,10,0
+before,timer,1000,64000,64000,0,4017,0,1,7,3,1010,0
+before,yield,1000,64000,64000,0,514002,0,1,7,3,10,0
+stock,chain,1000,1000,1000,0,84,0,1,7,3,6,0
+stock,selfwake,1000,64000,64000,0,9461,0,1,7,3,6,0
+stock,timer,1000,64000,64000,0,3019,0,1,7,3,6,0
+stock,yield,1000,64000,64000,0,13002,0,1,7,3,6,0

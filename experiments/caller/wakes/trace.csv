@@ -1,0 +1,9 @@
+version,clients,epoll,epoll_zero,epoll_alt,futex,futex_wake,eventfd_write,yield
+base,8,4612,2,0,4616,4616,0,0
+arm,8,4612,2,0,5,5,0,0
+base,32,1158,8,0,1158,1158,4,0
+arm,32,1158,8,0,5,5,4,0
+base,1,36866,2,0,36870,36870,0,0
+arm,1,36866,2,0,5,5,0,0
+base,64,622,588,0,42,42,8,0
+arm,64,622,588,0,5,5,8,0

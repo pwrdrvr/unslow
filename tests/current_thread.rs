@@ -473,3 +473,45 @@ fn a_blocked_caller_distinguishes_driver_progress_from_sibling_progress() {
         outside.join().unwrap();
     }
 }
+
+#[cfg(feature = "tokio")]
+#[test]
+fn idle_reactor_accepts_root_submissions_and_foreign_wakes() {
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    let here = thread::current().id();
+    let (tx, rx) = mpsc::channel::<(oneshot::Sender<()>, oneshot::Sender<()>)>();
+    let handle = rt.handle().clone();
+    let producer = thread::spawn(move || {
+        for _ in 0..32 {
+            let (signal, done) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            signal.send(()).unwrap();
+            let child = handle.spawn(async { thread::current().id() });
+            assert_eq!(unslow::block_on(child).unwrap(), here);
+            done.send(()).unwrap();
+        }
+    });
+    rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            for _ in 0..32 {
+                // Let the empty lane register its adapter waker. A root
+                // submission must reactivate it without a pool worker.
+                yield_now().await;
+                let (release, wait) = oneshot::channel();
+                let child = spawn(async move {
+                    wait.await.unwrap();
+                    thread::current().id()
+                });
+                yield_now().await;
+                let (done, complete) = oneshot::channel();
+                tx.send((release, done)).unwrap();
+                assert_eq!(child.await.unwrap(), here);
+                complete.await.unwrap();
+            }
+        })
+        .await
+        .expect("caller lane stalled");
+    });
+    producer.join().unwrap();
+    assert_eq!(rt.metrics().spawns, 64);
+    assert_eq!(rt.metrics().live, 0);
+}

@@ -43,7 +43,9 @@ Calling `Handle::block_on` alone only polls its root.
 With feature `tokio`, the caller also drives a Tokio current-thread reactor.
 One internal Tokio future polls Unslow jobs from the same owner queue.
 The queue publishes its idle waker under the queue lock, then signals it
-after unlocking. Tokio controls reactor turns, caller handoff and virtual
+after unlocking. While this waker is registered it is the only wake path
+needed for that lane. A native caller without an adapter uses a condition
+variable shared with the other callers. Tokio controls reactor turns, caller handoff and virtual
 time. A busy child can still delay another task or a timer. Use
 `separate_driver(true)` with enabled I/O or time to run the reactor on its
 own thread if independent progress matters. A paused clock requires the

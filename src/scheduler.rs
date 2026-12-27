@@ -149,7 +149,7 @@ struct Queue {
     // waiting on the same condition variable.
     caller_driving: bool,
     caller_submissions: u64,
-    // Only the caller-owned test clock parks a Tokio adapter here.
+    // Only the caller-owned reactor parks a Tokio adapter here.
     #[cfg(feature = "tokio")]
     clock_waiter: Option<std::task::Waker>,
     superseded: Vec<bool>,
@@ -437,12 +437,19 @@ impl Lane {
             if self.monitored() {
                 self.watch.activate(self.id);
             }
+            q.stats.activations += 1;
+            // In caller-owned reactor mode only the stock adapter can
+            // run this queue. The submission or wake path takes its waker
+            // and signals it after unlocking. Nobody waits on signals[0].
+            #[cfg(feature = "tokio")]
+            if q.clock_waiter.is_some() {
+                return;
+            }
             if q.caller_driving {
                 self.signals[0].notify_all();
             } else {
                 self.signals[q.driver].notify_one();
             }
-            q.stats.activations += 1;
         }
     }
 

@@ -72,12 +72,23 @@ def observe(case, binary, cpu):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("trace", "driver"))
+    parser.add_argument("mode", choices=("trace", "driver", "wakes"))
     parser.add_argument("binary", type=Path)
+    parser.add_argument("candidate", type=Path, nargs="?")
     args = parser.parse_args()
     tracing = args.mode == "trace"
     cpu = min(os.sched_getaffinity(0))
     writer = csv.writer(sys.stdout, lineterminator="\n")
+    if (args.mode == "wakes") != bool(args.candidate):
+        parser.error("wakes needs BASE and CANDIDATE, other modes need only one binary")
+    if args.mode == "wakes":
+        writer.writerow("version clients epoll epoll_zero epoll_alt futex futex_wake eventfd_write yield".split())
+        for case in plan("placement"):
+            if (case["block"], case["affinity"], case["engine"]) != ("0", "pinned", "unslow-ct"):
+                continue
+            for tag, binary in (("base", args.binary), ("arm", args.candidate)):
+                writer.writerow([tag, case["clients"], *trace(case, binary.resolve(), cpu)])
+        return
     metrics = ("epoll epoll_zero epoll_alt futex futex_wake eventfd_write yield"
                if tracing else "stock_polls stock_parks stock_remote unslow_polls extra_polls")
     writer.writerow(["engine", "clients", "interval", *metrics.split()])

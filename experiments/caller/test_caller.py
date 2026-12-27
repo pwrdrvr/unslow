@@ -10,13 +10,18 @@ import run
 
 class Checks(unittest.TestCase):
     def test_three_program_comparison_requires_all_orders(self):
-        with (Path(__file__).parent / "early/processes.csv").open() as stream:
-            rows = list(csv.DictReader(stream))
-        self.assertEqual(len(list(variants.report(rows))), 32)
-        self.assertEqual(len(rows), 144)
-        for corrupt in (rows[:-1], rows + [rows[0]], list(reversed(rows))):
-            with self.assertRaises(ValueError):
-                list(variants.report(corrupt))
+        for study in ("early", "wakes"):
+            folder = Path(__file__).parent / study
+            with (folder / "processes.csv").open() as stream:
+                rows = list(csv.DictReader(stream))
+            with (folder / "medians.csv").open() as stream:
+                table = list(csv.reader(stream))[1:]
+            self.assertEqual(len(table), 32)
+            self.assertEqual(table, [list(map(str, cells)) for cells in variants.report(rows)])
+            self.assertEqual(len(rows), 144)
+            for corrupt in (rows[:-1], rows + [rows[0]], list(reversed(rows))):
+                with self.assertRaises(ValueError):
+                    list(variants.report(corrupt))
 
     def test_positions_and_predecessors(self):
         for size in (5, 6):
