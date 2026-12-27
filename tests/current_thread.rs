@@ -8,6 +8,39 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use unslow::{Builder, Handle, spawn, worker_id, yield_now};
 
+#[cfg(feature = "tokio")]
+#[test]
+fn a_self_waking_root_allows_a_bounded_batch_of_listener_registrations() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    for interval in [None, Some(1), Some(6)] {
+        let mut builder = Builder::new_current_thread();
+        if let Some(n) = interval {
+            builder.event_interval(n);
+        }
+        let rt = builder.enable_all().build().unwrap();
+        let registered = Arc::new(AtomicUsize::new(0));
+        for _ in 0..24 {
+            let counter = registered.clone();
+            drop(rt.spawn(async move {
+                counter.fetch_add(1, Ordering::Relaxed);
+                pending::<()>().await;
+            }));
+        }
+        rt.block_on(yield_now());
+        assert_eq!(
+            registered.load(Ordering::Relaxed),
+            interval.unwrap_or(24) as usize
+        );
+        // Register any remainder, then verify that a completely idle lane
+        // does not lose the first task submitted to it.
+        rt.block_on(rt.spawn(async {})).unwrap();
+        assert_eq!(registered.load(Ordering::Relaxed), 24);
+        assert_eq!(rt.block_on(rt.spawn(async { 7 })).unwrap(), 7);
+    }
+}
+
 #[test]
 fn only_runtime_block_on_drives_tasks() {
     let rt = Builder::new_current_thread()

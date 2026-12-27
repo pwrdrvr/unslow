@@ -30,8 +30,8 @@ impl Builder {
 
     fn clock_builder(&self) -> tokio::runtime::Builder {
         let mut builder = tokio::runtime::Builder::new_current_thread();
-        // Give a woken root and the reactor a turn between child polls.
-        builder.event_interval(1);
+        // Let the current-thread scheduler use its ordinary bounded batch.
+        // A root that wakes itself must not cut short unrelated registrations.
         self.drivers.apply(&mut builder);
         self.threads.caller(&mut builder);
         #[cfg(feature = "test-util")]
@@ -52,7 +52,15 @@ impl Builder {
         // A strong Handle in the adapter would retain the queue containing
         // its own parked waker. Only upgrade for the duration of a turn.
         let weak = Arc::downgrade(&core);
-        let adapter = poll_fn(move |cx| current_thread::clock_turn(&weak, cx));
+        let adapter = async move {
+            while let current_thread::Turn::Yield =
+                poll_fn(|cx| current_thread::clock_turn(&weak, cx)).await
+            {
+                // Publish a self-woken child before yielding to the reactor.
+                // A woken caller can return and leave that job for its successor.
+                tokio::task::yield_now().await;
+            }
+        };
         let stopped = start_adapter(driver, adapter);
         (Handle { core }, stopped)
     }

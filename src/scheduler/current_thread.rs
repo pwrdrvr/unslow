@@ -89,13 +89,19 @@ impl Queue {
     }
 }
 
+#[cfg(feature = "tokio")]
+pub(crate) enum Turn {
+    Yield,
+    Stop,
+}
+
 // Only one stock adapter can poll this queue. A root waiting for the
 // Tokio core must never independently poll a task while that core is
 // about to advance time. The adapter owns no user futures across turns.
 #[cfg(feature = "tokio")]
-pub(crate) fn clock_turn(core: &Weak<super::Core>, cx: &mut Context<'_>) -> Poll<()> {
+pub(crate) fn clock_turn(core: &Weak<super::Core>, cx: &mut Context<'_>) -> Poll<Turn> {
     let Some(core) = core.upgrade() else {
-        return Poll::Ready(());
+        return Poll::Ready(Turn::Stop);
     };
     let handle = Handle { core };
     let lane = &handle.core.lanes[0];
@@ -124,9 +130,13 @@ pub(crate) fn clock_turn(core: &Weak<super::Core>, cx: &mut Context<'_>) -> Poll
         if let Some(job) = yielded {
             job.close();
         }
-        return Poll::Ready(());
+        return Poll::Ready(Turn::Stop);
     }
+    let defer = yielded.is_some();
     lock(&lane.queue).finish_turn(yielded);
+    if defer {
+        return Poll::Ready(Turn::Yield);
+    }
     // Give Tokio a runnable task until we observe an empty lane. The
     // first empty turn parks without another wake or a polling timer.
     waker.wake();
