@@ -30,9 +30,9 @@ ARMS = (("tokio", "tokio"), ("unslow", "tokio"), ("tokio", "unslow"), ("unslow",
 ORDERS = ((0, 1, 3, 2), (1, 2, 0, 3), (2, 3, 1, 0), (3, 0, 2, 1))
 PRIMARY = ("pool", "caller", "oha", "paced")
 LONG = {"long-web": ["echo", "large", "upload", "quote", "fork"], "long-load": ["echo", "large"]}
-PLACEMENT = ("web4", "load3", "external", "steady", *LONG)
+PLACEMENT = ("web4", "load3", "external", "steady", *LONG, "sustained")
 CLIENT_LAYOUT = ("load3", "long-load")
-EXTERNAL = ("oha", "paced", "external", "steady")
+EXTERNAL = ("oha", "paced", "external", "steady", "sustained")
 PANELS = PRIMARY + PLACEMENT
 
 
@@ -48,7 +48,7 @@ def plan(panel, blocks, smoke=False):
         cases = list(CASES)
         if panel == "paced":
             cases = ["echo", "quote", "fork"]
-        if panel == "steady":
+        if panel in ("steady", "sustained"):
             cases = ["echo", "upload", "quote", "fork"]
         if panel in LONG:
             cases = LONG[panel]
@@ -58,6 +58,8 @@ def plan(panel, blocks, smoke=False):
                 jobs = 8192
             if panel == "steady":
                 jobs = 16384
+            if panel == "sustained":
+                jobs = 49152
             if panel in LONG:
                 jobs *= 3
             if smoke:
@@ -86,7 +88,7 @@ def plan(panel, blocks, smoke=False):
                     client="oha" if external else client,
                     jobs=jobs,
                     lanes=lanes,
-                    qps={"paced": 4000, "steady": 25000}.get(panel, 0),
+                    qps={"paced": 4000, "steady": 25000, "sustained": 25000}.get(panel, 0),
                 )
 
 
@@ -98,6 +100,8 @@ def cpus(spec):
     # Fixed for every route, including cases with no price lookup.
     if spec["panel"] == "caller":
         return {"server": [0], "client": [4], "prices": [7]}
+    if spec["panel"] == "client-1":
+        return {"server": [0, 1, 2, 3], "client": [4], "prices": [7]}
     return {"server": [0, 1, 2, 3], "client": [4, 5, 6], "prices": [7]}
 
 
@@ -229,6 +233,7 @@ def oha_call(oha, body, spec, port, mask):
         process_ns=outer,
         p50_ns=round(lat["p50"] * 1e9),
         p99_ns=round(lat["p99"] * 1e9),
+        p999_ns=round(lat["p99.9"] * 1e9),
         max_ns=round(summary["slowest"] * 1e9),
         received=summary["totalData"],
         jobs=data["statusCodeDistribution"]["200"],
@@ -325,7 +330,7 @@ def validate(row, spec):
         for name in ("connections", "calls"):
             require(db[name] == web[name], "price accounting")
     times = [client["p50_ns"], client["p99_ns"]]
-    if not external:
+    if not external or "variant" in spec or spec["panel"] == "sustained" or "p999_ns" in client:
         times.append(client["p999_ns"])
     times.append(client["max_ns"])
     require(client["elapsed_ns"] > 0 and min(times) > 0 and times == sorted(times), "latencies")

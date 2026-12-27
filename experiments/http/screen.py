@@ -1,4 +1,4 @@
-"""Apply the existing CPU/rate/tail limits to checked Hyper exchanges."""
+"""Apply the existing CPU/rate/tail limits where both percentiles are available."""
 
 import argparse
 from pathlib import Path
@@ -24,10 +24,10 @@ def compare(pairs):
     return [median(b[k] for _, b in pairs) / median(a[k] for a, _ in pairs) for k in FIELDS]
 
 
-def evaluate(rows, blocks=report.BLOCKS):
-    for (panel, case, before, after), pairs in report.group(rows).items():
-        # No p99.9 recorded with oha. Never fabricate a passing value.
-        if panel in run.EXTERNAL:
+def evaluate(rows, blocks=report.BLOCKS, grouping=report.group):
+    for (panel, case, before, after), pairs in grouping(rows).items():
+        # The original external panels omitted p99.9. Fixed demand caps rate.
+        if panel in run.EXTERNAL or panel == "client-paced":
             continue
         run.require(len(pairs) == blocks and blocks >= 2, "need at least two complete blocks")
         values = [(report.costs(a), report.costs(b)) for a, b in pairs]
@@ -65,7 +65,7 @@ def verify(folder, panels, blocks, check):
         else:
             with path.open("xb") as stream:
                 stream.write(output.encode())
-    print(folder, len(rows), "runs;", sum(r["load"]["jobs"] for r in rows), "requests")
+    print(folder, len(rows), "runs with", sum(r["load"]["jobs"] for r in rows), "requests")
     for row in evaluate(rows, blocks):
         if row["verdict"] == "win":
             print(
@@ -76,7 +76,7 @@ def verify(folder, panels, blocks, check):
                 row["wins"],
                 "of",
                 blocks,
-                "pairs;",
+                "pairs and",
                 row["omitted_wins"],
                 "omissions",
             )

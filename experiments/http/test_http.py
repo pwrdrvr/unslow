@@ -18,7 +18,7 @@ RESULTS = Path(__file__).resolve().parent / "results"
 class Plan(unittest.TestCase):
     def test_complete(self):
         for panel, n in zip(
-            run.PANELS, [192, 192, 96, 48, 192, 192, 192, 128, 160, 64], strict=True
+            run.PANELS, [192, 192, 96, 48, 192, 192, 192, 128, 160, 64, 128], strict=True
         ):
             specs = list(run.plan(panel, 8))
             self.assertEqual(n, len(specs))
@@ -51,7 +51,9 @@ class Plan(unittest.TestCase):
                     self.assertEqual(s["server"], "tokio")
                 if panel in run.EXTERNAL:
                     self.assertEqual(s["client"], "oha")
-                self.assertEqual(s["qps"], {"paced": 4000, "steady": 25000}.get(panel, 0))
+                self.assertEqual(
+                    s["qps"], {"paced": 4000, "steady": 25000, "sustained": 25000}.get(panel, 0)
+                )
 
     def test_long(self):
         for panel, parent in (("long-web", "web4"), ("long-load", "load3")):

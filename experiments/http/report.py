@@ -98,8 +98,8 @@ def group(rows):
     return result
 
 
-def paired(rows, blocks=BLOCKS):
-    for (panel, case, before, after), pairs in group(rows).items():
+def paired(rows, blocks=BLOCKS, grouping=group):
+    for (panel, case, before, after), pairs in grouping(rows).items():
         run.require(len(pairs) == blocks, "missing block")
         series = [(costs(a), costs(b)) for a, b in pairs]
         for metric in series[0][0]:
@@ -139,7 +139,7 @@ def table(records):
     return output.getvalue()
 
 
-def grid(data):
+def grid(data, show_all=False):
     print("Median of changes within block. Positive rate is faster. Sides are server then client.")
     print(
         "panel  case        change    webCPU clientCPU totalCPU    rate     p99   p99.9  n lower total / faster / lower p99"
@@ -149,7 +149,7 @@ def grid(data):
         key = tuple(record[k] for k in ("panel", "case", "before", "after"))
         summary[key][record["metric"]] = record
     for (panel, case, before, after), fields in summary.items():
-        if before not in ("TO", "TT", "ST", "TS", "SO"):
+        if not show_all and before not in ("TO", "TT", "ST", "TS", "SO"):
             continue
 
         def cell(name):

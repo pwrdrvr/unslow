@@ -9,6 +9,13 @@ CPU used to get them done, and the latency of the slow requests.
 
 ## Switching an existing application
 
+The [HTTP study](../experiments/http/README.md) tests a streaming Hyper
+application and a basket service that calls a TCP price process. The
+[oha comparison](../experiments/http/oha/README.md) changes the scheduler
+in the load generator itself. The [Pingora experiment](../experiments/http/proxy/README.md)
+checks the runtime in the upstream callback of a reverse proxy. These
+studies separate server and client CPU and report tail regressions.
+
 The [Tokio compatibility check](../compat/tokio/README.md) runs unchanged
 application and test sources with a dependency alias. On Linux, the
 original run passed 1,543 of 1,557 cases. The [Cargo feature run](../compat/tokio/profiles/README.md)

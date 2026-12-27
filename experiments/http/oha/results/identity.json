@@ -1,0 +1,82 @@
+{
+  "arms": {
+    "T": {
+      "binary": "43f97a3ae552f23de14106e285f3f9cc986cc06349bcc46ee14fb18ba7eb1673",
+      "entry": "#[tokio::main]",
+      "identity": [
+        "tokio::runtime::handle::Handle",
+        "3",
+        "false"
+      ],
+      "lock": "8d4c544da77206dbec93a658330e3c8f738835a3178d10e7fdbaa49a1717826b",
+      "main": "95e8fdda3ad9a29e846046112a698858dc683d0530dc8ddc73d45f31b5dd55a5"
+    },
+    "T1": {
+      "binary": "7551e21dc8607ff7ebf3fa38a56768d512bf4fbbf095e3f296e4e32723a4ef67",
+      "entry": "#[tokio::main(flavor = \"current_thread\")]",
+      "identity": [
+        "tokio::runtime::handle::Handle",
+        "1",
+        "false"
+      ],
+      "lock": "8d4c544da77206dbec93a658330e3c8f738835a3178d10e7fdbaa49a1717826b",
+      "main": "716214963b9336e9c34c15252c1fc3579c5c2ec0d0282d534da0ac2f0ff741ba"
+    },
+    "T3": {
+      "binary": "12986c1f5d254bc0dd55d407d9e0730e68a69f478ce88606ab23ce1b49eadbba",
+      "entry": "#[tokio::main(worker_threads = 3)]",
+      "identity": [
+        "tokio::runtime::handle::Handle",
+        "3",
+        "false"
+      ],
+      "lock": "8d4c544da77206dbec93a658330e3c8f738835a3178d10e7fdbaa49a1717826b",
+      "main": "e1fee800f17f6da2a755678d6fe36c524edb93f0f36c5e8f8002a932613e72f6"
+    },
+    "U": {
+      "binary": "569735a06d1d5e79edef33a06af71407134c28efbf08b4645c2daea16bf28406",
+      "entry": "#[tokio::main]",
+      "identity": [
+        "unslow::runtime::Handle",
+        "12",
+        "true"
+      ],
+      "lock": "0241519d71300a9987c37e8d7d6f725d7bfb5ff30ab127d3768aa6f140a6da23",
+      "main": "95e8fdda3ad9a29e846046112a698858dc683d0530dc8ddc73d45f31b5dd55a5"
+    },
+    "U1": {
+      "binary": "3b203f6d2aba65ec50aa2682ff2c2939d1a18e9eea5ac37bbc5e1e659162ad9a",
+      "entry": "#[tokio::main(flavor = \"current_thread\")]",
+      "identity": [
+        "unslow::runtime::Handle",
+        "1",
+        "true"
+      ],
+      "lock": "0241519d71300a9987c37e8d7d6f725d7bfb5ff30ab127d3768aa6f140a6da23",
+      "main": "716214963b9336e9c34c15252c1fc3579c5c2ec0d0282d534da0ac2f0ff741ba"
+    },
+    "U3": {
+      "binary": "e5787f764b5a40bb51db47e9142e4874b654e3ece3e49da72586268c90e60422",
+      "entry": "#[tokio::main(worker_threads = 3)]",
+      "identity": [
+        "unslow::runtime::Handle",
+        "3",
+        "true"
+      ],
+      "lock": "0241519d71300a9987c37e8d7d6f725d7bfb5ff30ab127d3768aa6f140a6da23",
+      "main": "e1fee800f17f6da2a755678d6fe36c524edb93f0f36c5e8f8002a932613e72f6"
+    }
+  },
+  "original": {
+    "src/client.rs": "22248070e89adff781b095aad561409c217aa18a1118b481305d032fbe01ab14",
+    "src/db.rs": "bcf5b75ca199dcaf193a22c23b3e8c44fc77b49d0557c5c3b500ca2ec8def2a5",
+    "src/histogram.rs": "4e1f81978a177024a9505ed9f0b1eb6b94050363a510fa7f09caeed8fae973e2",
+    "src/main.rs": "95e8fdda3ad9a29e846046112a698858dc683d0530dc8ddc73d45f31b5dd55a5",
+    "src/monitor.rs": "aa8824efb365e657cd1212ee6fe3c6291a8f4f5eda20068d9242cb875519c6c1",
+    "src/pcg64si.rs": "87ea6ba004a00073412762f7ed36cd53aa4fc3a415ab1b6d4211c58abb10c6d6",
+    "src/printer.rs": "26014de7fc255fd598b0abb0244737dd4a3eb7d58b6338ca8780ce03c0feb4a2",
+    "src/result_data.rs": "d199c4962b2542a52f630c28be7bd845c75ad29ef6432c2a64cf913577aff233",
+    "src/timescale.rs": "89db338783d9938b0d218f2670fd4653d903f97e55cd49db31d126afd9425fc4",
+    "src/url_generator.rs": "dc961c95ac70aca8653c79975b5133534c0a523eaa22580ec81092761a3cd745"
+  }
+}
