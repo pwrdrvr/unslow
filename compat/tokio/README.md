@@ -15,6 +15,10 @@ The stock records come from the original run. To compare the
 `python3 -B compat/tokio/turns.py check-tests --data compat/tokio/results/peer-admission.jsonl.gz`
 from the repository root.
 
+The [reply-order study](REPLIES.md) repeats these checks at `28f3003`,
+with identical results by name. It measures unchanged senders separately
+from senders that yield before doing a long calculation.
+
 The [fixed input inventory](sources.sha256) covers 401 files from
 `perf/mt-regression-suite` at `50f229db936b630c423c5fb2b7facf7d5772fe31`.
 It includes the full set of top-level scheduler clients and integration

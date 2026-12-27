@@ -23,8 +23,14 @@ reduced eight-pair runs exceeding 500 ms from 15 of 60 to zero in an
 unchanged application. A sender switching to synchronous replies still
 needed a stall rescue.
 
-The [processor comparison](experiments/platform/README.md) retests both
-changes together. On an Intel Xeon 8488C, each pool cleared the CPU,
+If an application can yield after a reply and before a long calculation,
+[the queue order matters](compat/tokio/REPLIES.md). With one worker and
+that yield, 180,000 sampled replies all arrived in under 100 µs after
+the fix. Without a yield they all took at least 100 µs. Two of the
+four-worker cases still had worse p99.9 after the fix.
+
+The [processor comparison](experiments/platform/README.md) retests external
+submission and peer recovery together. On an Intel Xeon 8488C, each pool cleared the CPU,
 throughput and latency thresholds in 10 of 21 pinned settings. Both
 won the four- and eight-core chain tests. Both lost at one core.
 
