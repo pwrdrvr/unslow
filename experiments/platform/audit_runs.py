@@ -159,6 +159,45 @@ def comparisons(rows):
         yield outcome
 
 
+def injection(rows):
+    """Lower bounds using the exact integer rank from examples/compare.rs.
+
+    Only one client runs and a wave must finish before the next can start.
+    There is one poll per child, with no timer or independent background job.
+    """
+    for r in rows:
+        if r["profile"] != "inject" or r["engine"] == "tokio":
+            continue
+        jobs, width = int(r["jobs"]), int(r["width"])
+        require(r["clients"] == "1" and jobs == int(r["polls"]) == int(r["cross_edges"])
+                and not int(r["resume_changes"]) and not jobs % width, "injection shape")
+        batches, moves = int(r["batches"]), int(r["moves"])
+        require(0 <= batches and 0 <= moves <= jobs, "impossible movement count")
+        lower_ns = last_ns = 0
+        for field, permille in (("p50_ns", 500), ("p95_ns", 950), ("p99_ns", 990),
+                                ("p999_ns", 999), ("max_ns", 1000)):
+            # Every rank at and above this one meets the threshold, including ties.
+            count = jobs - (permille * jobs + 999) // 1000 + 1
+            waves = (count + width - 1) // width
+            ns = int(r[field])
+            # A child's observed latency fits inside its own wave. Count only
+            # the increment above earlier thresholds to avoid double counting.
+            lower_ns += (ns - last_ns) * waves
+            last_ns = ns
+            require(lower_ns <= int(r["wall_ns"]), "wave spans exceed the timed window")
+            if permille == 500:
+                affected = waves
+                original = max(0, count - moves)
+                no_export = max(0, count - width * batches)
+        yield dict(engine=r["engine"], cpus=r["budget"], trial=r["trial"],
+                   p50_ns=r["p50_ns"], min_waves_at_p50=affected,
+                   min_original_at_p50=original, min_no_export_at_p50=max(0, affected - batches),
+                   min_jobs_without_export_at_p50=no_export,
+                   min_wave_wall_pct=round(100 * lower_ns / int(r["wall_ns"]), 3),
+                   moves=moves, batches=batches, residual=moves - 16*batches,
+                   handoffs=r["handoffs"], steal_ticks=r["steal_ticks"])
+
+
 def assembly(folder):
     columns = ["instructions", "lock", "mem_xchg", "lse", "exclusive", "outlined_atomics",
                "outlined_other_refs", "clock_calls", "clock_other_refs", "div"]
@@ -215,6 +254,10 @@ def analyze(folder, host, view):
     for mode in ("open", "pinned"):
         rows = matrix(folder, mode)
         pairs_data = list(comparisons(rows))
+        bounds = list(injection(rows))
+        if view == "injection":
+            for row in bounds:
+                yield dict(host=host, placement=mode, **row)
         if view == "details":
             for x in pairs_data:
                 yield dict(host=host, placement=mode, **x)
@@ -233,7 +276,8 @@ def analyze(folder, host, view):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("view", nargs="?", choices=["summary", "details", "asm", "peers"], default="summary")
+    parser.add_argument("view", nargs="?", choices=["summary", "details", "asm", "peers", "injection"],
+                        default="summary")
     parser.add_argument("--hosts", choices=HOSTS, nargs="+", default=PUBLISHED)
     args = parser.parse_args()
     table(row for host in args.hosts for row in analyze(HERE/"results"/host, host, args.view))

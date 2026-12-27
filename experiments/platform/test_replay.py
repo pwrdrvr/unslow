@@ -50,6 +50,28 @@ class Platform(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "first hardware thread"):
                 audit.topology("intel", INTEL)
 
+    def test_nearest_rank_when_jobs_divides_evenly(self):
+        rows = [r for r in audit.injection(audit.matrix(INTEL, "pinned"))
+                if r["cpus"] == "8" and r["engine"] == "unslow1"]
+        self.assertEqual([r["min_waves_at_p50"] for r in rows], [513] * 6)
+        self.assertEqual(min(r["min_original_at_p50"] for r in rows), 55397)
+        self.assertEqual([r["min_no_export_at_p50"] for r in rows], [0, 0, 0, 3, 16, 12])
+        self.assertEqual([r["min_jobs_without_export_at_p50"] for r in rows],
+                         [0, 0, 0, 257, 1921, 1409])
+
+    def test_injection_bound_counts_overlapping_thresholds_once(self):
+        row = next(r for r in audit.read(INTEL / "all.csv")
+                   if r["profile"] == "inject" and r["engine"] == "unslow1")
+        row.update(wall_ns="10000", width="2", jobs="6", polls="6", cross_edges="6",
+                   p50_ns="300", p95_ns="500", p99_ns="500", p999_ns="500", max_ns="500",
+                   moves="0", batches="0")
+        result, = audit.injection([row])
+        self.assertEqual(result["min_waves_at_p50"], 2)
+        self.assertEqual(result["min_wave_wall_pct"], 8.0)
+        row["wall_ns"] = "799"
+        with self.assertRaisesRegex(ValueError, "wave spans exceed"):
+            list(audit.injection([row]))
+
     def test_different_processor(self):
         with self.assertRaisesRegex(ValueError, "architecture"):
             audit.topology("arm", INTEL)

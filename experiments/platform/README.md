@@ -90,6 +90,7 @@ python3 -B "$p/audit_runs.py"
 python3 -B "$p/audit_runs.py" details
 python3 -B "$p/audit_runs.py" peers
 python3 -B "$p/audit_runs.py" asm
+python3 -B "$p/audit_runs.py" injection
 d=$p/results/intel
 python3 -B experiments/peers/recovery.py root "$d/changes.csv"
 python3 -B experiments/admission/cases.py --platform "$d/requests.csv"

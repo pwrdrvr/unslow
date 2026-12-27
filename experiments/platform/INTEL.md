@@ -74,6 +74,38 @@ on p99, 110 vs 214 µs, even though p99.9 improved from 13.6 ms to
   using less CPU. These effects are smaller than many comparisons
   against Tokio.
 
+## How many of the slow observations require a move?
+
+None of the six eight-core U1 runs had a stall move, delay move or
+driver handoff. Every child ran once. At least **55,397 children per
+run were dequeued on their original placement and observed at or above
+the process median**. This counts final placement. It cannot establish
+that a queue entry was never in transit.
+
+The [rank calculation](../../examples/compare.rs) takes observation
+65,536 of 131,072 for p50. At least 65,537 observations reach that
+time, ties included. Subtract even the largest move total, 10,140,
+for the lower bound. At width 128 at least 513 distinct waves are
+needed to contain those observations. The caller joins every child
+before starting another wave. A batch transfer can involve only one
+wave. This gives a second bound that also covers a slow sibling.
+
+| Trial | p50 µs | Exports | Minimum waves with no export and at least one observation ≥ p50 | Minimum such observations in those waves |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 294.639 | 624 | 0 | 0 |
+| 2 | 272.516 | 522 | 0 | 0 |
+| 3 | 284.742 | 611 | 0 | 0 |
+| 4 | 277.498 | 510 | 3 | 257 |
+| 5 | 266.751 | 497 | 16 | 1,921 |
+| 6 | 275.401 | 501 | 12 | 1,409 |
+
+Zero means this bound is uninformative. Earlier waves can still affect
+worker readiness. One late child can hold up many ordered joins.
+Run `python3 -B experiments/platform/audit_runs.py injection` for all
+rows. It also bounds elapsed time in waves by summing the increase
+from each percentile to the next times the minimum number of waves
+at that higher threshold. This avoids counting overlapping intervals twice.
+
 ## When extra workers and placement matter
 
 In the [blocked parent test](results/intel/rescue.csv) the single Tokio
