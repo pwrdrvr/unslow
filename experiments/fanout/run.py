@@ -88,6 +88,22 @@ def inspect_tail(case, row, lines):
     return entries
 
 
+def witnesses(entries):
+    """Prove a lower bound using only the retained earlier siblings."""
+    prev = {}
+    confirmed = classified = 0
+    for child in sorted(entries, key=lambda e: int(e["slot"])):
+        k = child["client"], child["wave"]
+        start, done, seen = [int(child[f + "_ns"]) for f in ("issued", "finished", "observed")]
+        lag = int(child["earlier_ns"])
+        finish, observed = prev.get(k, (0, 0))
+        require(observed <= seen and finish <= done + lag, "contradictory earlier sibling")
+        confirmed += 2 * (finish - done) > seen - start
+        classified += 2 * lag > seen - start
+        prev[k] = max(finish, done), seen
+    return classified, confirmed
+
+
 def run(out, control, diagnostic, cpu):
     with tempfile.TemporaryDirectory() as tmp, out.open("x", newline="") as f, \
             gzip.open(out.with_suffix(".tails.csv.gz"), "xt", newline="") as trace:
@@ -138,11 +154,22 @@ def read_cells(path):
                 tail = list(itertools.islice(data, int(row["tail_n"])))
                 require(all(all(r[k] == v for k, v in case.items()) for r in tail), "wrong trace")
                 columns = [x for x in data.fieldnames if x not in case]
-                inspect_tail(case, row, [",".join(columns)] +
-                             [",".join(r[c] for c in columns) for r in tail])
+                observed = inspect_tail(case, row, [",".join(columns)] +
+                                        [",".join(r[c] for c in columns) for r in tail])
+                _, row["witnessed"] = witnesses(observed)
             cells[tuple(row[k] for k in ("affinity", "width", "mode", "engine"))].append(row)
         require(not list(data), "unmatched traces")
     return cells
+
+
+def overlap(path):
+    cells = read_cells(path)
+    output = csv.writer(sys.stdout, lineterminator="\n")
+    output.writerow(["affinity", "width", "engine", "records", "earlier_half", "witnessed"])
+    for aff, width, engine in itertools.product(("pinned", "open"), WIDTHS, ENGINES):
+        rows = cells[aff, str(width), "order", engine]
+        output.writerow([aff, width, engine,
+                         *(sum(int(r[k]) for r in rows) for k in ("tail_n", "earlier_half", "witnessed"))])
 
 
 def report(path):
@@ -183,8 +210,10 @@ if __name__ == "__main__":
     p.add_argument("data", type=Path)
     p.add_argument("--collect", nargs=2, type=Path, metavar=("CONTROL", "ORDER"))
     p.add_argument("--cpu", default=0, type=int)
-    p.add_argument("--effects", action="store_true")
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--effects", action="store_true")
+    modes.add_argument("--overlap", action="store_true")
     args = p.parse_args()
     if args.collect:
         run(args.data, *args.collect, args.cpu)
-    (effects if args.effects else report)(args.data)
+    (overlap if args.overlap else effects if args.effects else report)(args.data)

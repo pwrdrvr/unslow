@@ -66,6 +66,13 @@ We report it as `other` when neither interval accounts for half. The
 classification uses individual records. Subtracting two population
 percentiles would lose the correspondence.
 
+An [independent lower bound](results/overlap.csv) uses just the retained
+timestamps. Among 5,647 observations classified as waiting primarily
+for an earlier sibling, 5,573 have an earlier sibling in the saved tail
+whose finish timestamp alone establishes that much delay. That includes
+all 391 pinned Tokio observations at width 10 and all 547 at width 16.
+The remaining 74 require information from outside the retained tail.
+
 With 32 clients and a single most-recent child kept aside, a simple
 occupancy estimate is 32 × (width − 1). It reaches 256 at width 9 and
 288 at width 10. This predicts the boundary in the stock queue counter.
@@ -123,4 +130,5 @@ cd experiments/fanout
 python3 -B -m unittest
 python3 -B run.py results/data.csv | diff -u results/report.csv -
 python3 -B run.py results/data.csv --effects | diff -u results/effects.csv -
+python3 -B run.py results/data.csv --overlap | diff -u results/overlap.csv -
 ```

@@ -38,8 +38,8 @@ class OrderTests(unittest.TestCase):
     def setUp(self):
         self.header = "client,wave,slot,issued_ns,entered_ns,finished_ns,observed_ns,earlier_ns"
         self.rows = ["0,2,0,10,200,210,220,0", "0,2,1,18,44,52,225,158",
-                     "0,2,2,25,48,65,228,70"]
-        self.summary = dict(tail_n=3, seen_max=210, seen_999=203, wall_ns=300, finish_half=1,
+                     "0,2,2,25,48,140,228,70"]
+        self.summary = dict(tail_n=3, seen_max=210, seen_999=203, wall_ns=300, finish_half=2,
                             earlier_half=1)
 
     def inspect(self):
@@ -55,6 +55,14 @@ class OrderTests(unittest.TestCase):
         self.rows[0] = "0,2,0,10,200,210,220,1"
         with self.assertRaises(ValueError):
             self.inspect()
+
+    def test_retained_witness(self):
+        rows = self.inspect()
+        self.assertEqual(run.witnesses(rows), (1, 1))
+        self.assertEqual(run.witnesses(rows[1:]), (1, 0))
+        rows[1]["earlier_ns"] = "157"
+        with self.assertRaisesRegex(ValueError, "contradictory"):
+            run.witnesses(rows)
 
     def test_identity(self):
         self.rows[1] = "0,2,9,18,44,52,225,158"
