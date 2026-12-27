@@ -51,6 +51,10 @@ The longer test sent 8 GiB each way per process. The first AMD
 combined CPU ratio was 0.950250, just outside the 0.95 limit even
 though its change rounds to −5.0%.
 
+A [separate 8 GiB Intel follow-up](results/intel-bulk/README.md)
+used both load generators. The 32-worker Hyper results held on
+longer runs. Downloading the same body cost more CPU on Unslow.
+
 ### Limits to portability
 
 Changing workers or the endpoint can reverse the comparison.

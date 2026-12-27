@@ -24,6 +24,9 @@ network. The links to the raw files and methods go to GitHub.
 * **Changing the load generator.** Choose the HTTP client on Intel.
   Client builds changes oha itself. Initial changes a separate Hyper
   load generator with checked replies. The server stays on Tokio.
+* **Changing the server.** Select Web server on Intel, then Upload,
+  Download or Echo and 8 GiB streams. Compare either oha or Hyper at
+  8 and 32 workers on the same CPU set.
 * **Proxy.** Select Pingora for the shared upstream pool or for a
   separate pool key per client where available. Its accepted sockets
   belong to the origin. Watch for extra opens after warmup.

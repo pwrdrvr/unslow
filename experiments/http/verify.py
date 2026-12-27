@@ -19,6 +19,7 @@ from oha import clients
 from proxy import long, matrix, reuse
 from wide import (
     audit,
+    bulk,
     client,
     confirm,
     effects,
@@ -42,6 +43,7 @@ PROXY = "ac8f5c404ffdd0627b7588e475ffd475f745f448"
 CLIENTS = "2ca94cae7f5a418a63da179fd5fbe77f2317fa9a"
 TRANSFERS = "f94fd2eb1210f30359590a90068782161341d2c9"
 SERVICE = "09947706ae83c5ac2abce1e4ee9b9361e810a680"
+BULK = "b227f9470bb598b96cc34e278e77218974b47b9e"
 
 
 def small():
@@ -160,6 +162,7 @@ def main():
         ("intel-clients", CLIENTS, "x86_64", 16, 2),
         ("intel-transfers", TRANSFERS, "x86_64", 16, 2),
         ("intel-service", SERVICE, "x86_64", 16, 2),
+        ("intel-bulk", BULK, "x86_64", 16, 2),
     ):
         folder = WIDE / name
         with redirect_stdout(io.StringIO()):
@@ -172,6 +175,8 @@ def main():
                 actual(folder)
             elif revision == TRANSFERS:
                 transfers.output(folder, True)
+            elif revision == BULK:
+                bulk.output(folder, True)
             elif revision == SERVICE:
                 service.output(folder, True)
             else:

@@ -1,5 +1,9 @@
 # Does the short transfer result last?
 
+**[Intel results](results/intel-bulk/README.md)** · The longer run
+confirmed both 32-worker Hyper gains. At eight workers, only one of
+the 32 Hyper upload and echo pairs cleared all four limits.
+
 The [common comparison](REPLICATION.md) found two 32-worker Hyper
 server settings passing on all three architectures in both randomized
 orders. Their process median windows lasted only 35–135 ms. The longer

@@ -17,6 +17,14 @@ Build the [offline comparison page](EXPLORER.md) with
 connection layout, check the two orders separately and download the
 individual launches for the selected comparison.
 
+**[8 GiB uploads, downloads and streaming echo](wide/results/intel-bulk/README.md)**
+on 32 Intel vCPUs used the same server with two clients, released oha
+and checked Hyper. At 32 workers, Unslow served uploads and echo faster
+with lower combined CPU and p99 in **64/64** pairs. Downloads ran faster
+and used more CPU in **32/32** pairs. Eight stock workers still beat
+32 Unslow workers on throughput in 62/64 upload and echo pairs.
+All 49,152 connections carried at least 784 requests.
+
 **[How much survives tuning both runtimes?](wide/FOLLOWUP.md#choosing-the-fastest-width-on-a-different-order)**
 On a 32-vCPU Intel guest, choosing the fastest pool on one order
 seed and evaluating it on the other gave 16 workers for the basket
