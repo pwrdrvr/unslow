@@ -142,6 +142,35 @@ fallback reached the two `lock cmpxchg` sites at `0xb8` and `0x338`.
 The [stock getter](stock-asm.csv) used indexed loads without the owner
 loop. Static instruction counts include padding and slow paths.
 
+## Native Apple silicon check
+
+A separate M2 Max check used the linked [sampling program](observer.rs)
+with no optional features on Rust 1.100.1, LLVM 23.1.5, target
+`aarch64-apple-darwin`. The [before build](m2-before.csv) used
+`7c3cc1c`. The [integrated build](m2-integrated.csv) used `454db4c`,
+which also includes coordinator parking. Only the Linux study above
+isolates the counter change for timing.
+
+In the earlier binary both public getters call `Core::task_counts`,
+which goes through two mutexes per lane. In the integrated binary the
+first attempt at `num_alive_tasks` uses four `ldapr` loads at offsets
+`0x368, 0x358, 0x360, 0x368` from the same lane pointer. Equality of
+the two completion reads branches to arithmetic and the next lane.
+The retry uses three more `ldapr` loads, reusing the second completion
+value. Only two failed checks take the mutex paths at `0xb8` and
+`0x328`. `spawned_tasks_count` uses just the two admission loads.
+
+Both admission sites in the integrated observer use `stlr`. The
+increment before the sentinel-key check in `Lane::retire` changes from
+`ldadd` to `ldaddl`. This distinction is invisible in the aggregate LSE
+column, which reports two sites for each build. The other site is on
+a separate path. No callback or task ID is inferred from the opcode.
+
+From the checkout root, use `bash compat/tokio/counts/m2.sh target/m2-counts`
+with an existing `target` directory and a new output path. It retains
+the full linked disassembly for inspecting branches alongside the two
+site tables. Offsets and code layout are build dependent.
+
 ## Replay
 
 From the repository root with Python 3.10 or later, verify all 1,160
