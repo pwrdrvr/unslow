@@ -94,6 +94,24 @@ and cancellation. Polling converts its outcome into the same result and
 error types. A single set can wait for jobs from either source. The
 state machine above applies to tasks on Unslow queues.
 
+## Diagnostic requests
+
+With both `taskdump` and `--cfg tokio_unstable`, each home lane keeps a
+weak catalog keyed by task ID. This includes queued jobs that have never
+suspended. A [dump request](../compat/tokio/dump/README.md) upgrades
+entries under the catalog lock, releases it, and uses the ordinary
+notification path. The task keeps its queue, identity and exclusive
+poll right. A request cannot poll the future on the inspecting thread.
+
+One slot per job coalesces outstanding requests. A tracing poll compares
+the address of its borrowed waker with the active thread-local scope.
+Its first matching clone or wake samples a backtrace. The scope restores
+any previous reading on return or unwind. The publication step takes
+the sender out of the slot before waking observers. Finishing a job or
+entering a declared blocking section closes outstanding requests.
+An idle checkpoint also replies after releasing the lane lock. Closing
+the runtime detaches these checkpoints before dropping their senders.
+
 ## Limits and checks
 
 The executor contains unwinding panics from polling, dropping the future

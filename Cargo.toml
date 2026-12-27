@@ -27,6 +27,9 @@ process = ["net", "tokio?/process"]
 signal = ["net", "tokio?/signal"]
 full = ["tokio", "tokio?/full", "fs", "io-std", "process", "signal"]
 test-util = ["tokio", "tokio?/test-util"]
+# An optional Unslow job registry and sampling at context wakers.
+# Also requires --cfg tokio_unstable. Excluded from full.
+taskdump = ["rt"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)'] }

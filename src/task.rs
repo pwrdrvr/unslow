@@ -385,6 +385,8 @@ pub(crate) trait Runnable: Send + Sync {
     fn close(&self);
     fn finished(&self) -> bool;
     fn id(&self) -> std::num::NonZeroU64;
+    #[cfg(all(tokio_unstable, feature = "taskdump"))]
+    fn request_trace(self: Arc<Self>) -> Option<crate::runtime::dump::Response>;
 }
 
 trait Join<T>: Runnable {
@@ -498,6 +500,8 @@ const CANCEL: u8 = 4;
 const DONE: u8 = 8;
 
 pub(crate) struct Submission<F> {
+    #[cfg(all(tokio_unstable, feature = "taskdump"))]
+    site: &'static std::panic::Location<'static>,
     pub(crate) future: F,
     id: std::num::NonZeroU64,
     #[cfg(all(feature = "rt", tokio_unstable))]
@@ -515,6 +519,8 @@ impl<F> Submission<F> {
         let id = Id::next();
         Self {
             future,
+            #[cfg(all(tokio_unstable, feature = "taskdump"))]
+            site: std::panic::Location::caller(),
             id,
             #[cfg(all(feature = "rt", tokio_unstable))]
             trace: {
@@ -526,6 +532,10 @@ impl<F> Submission<F> {
 }
 
 struct Task<F: Future> {
+    #[cfg(all(tokio_unstable, feature = "taskdump"))]
+    site: &'static std::panic::Location<'static>,
+    #[cfg(all(tokio_unstable, feature = "taskdump"))]
+    dump: Arc<crate::runtime::dump::Slot>,
     #[cfg(all(feature = "rt", tokio_unstable))]
     trace: Option<Box<crate::runtime::inspection::Trace>>,
     id: std::num::NonZeroU64,
@@ -552,6 +562,10 @@ where
     F::Output: Send + 'static,
 {
     let task = Arc::new(Task {
+        #[cfg(all(tokio_unstable, feature = "taskdump"))]
+        site: submission.site,
+        #[cfg(all(tokio_unstable, feature = "taskdump"))]
+        dump: Arc::default(),
         id: submission.id,
         #[cfg(all(feature = "rt", tokio_unstable))]
         trace: submission.trace,
@@ -566,6 +580,8 @@ where
         },
         future: UnsafeCell::new(Some(submission.future)),
     });
+    #[cfg(all(tokio_unstable, feature = "taskdump"))]
+    home.catalog.insert(task.id, &task);
     let join = JoinHandle {
         task: Source::Owner(task.clone()),
     };
@@ -630,6 +646,11 @@ where
         }
         self.home.retire(self.key.load(Relaxed));
         self.state.store(DONE, Release);
+        #[cfg(all(tokio_unstable, feature = "taskdump"))]
+        {
+            self.home.catalog.remove(self.id);
+            self.dump.close();
+        }
         #[cfg(all(feature = "rt", tokio_unstable))]
         if matches!(&result, Err(e) if e.is_panic()) {
             self.home.task_panicked();
@@ -697,6 +718,8 @@ struct Borrowed<T>(std::marker::PhantomData<T>);
 impl<T: Wake + Send + Sync + 'static> Borrowed<T> {
     const VTABLE: RawWakerVTable = RawWakerVTable::new(
         |data| {
+            #[cfg(all(tokio_unstable, feature = "taskdump"))]
+            crate::runtime::dump::capture(data);
             // SAFETY: with_waker keeps the referenced Arc alive.
             RawWaker::from(unsafe { &*data.cast::<Arc<T>>() }.clone())
         },
@@ -706,6 +729,8 @@ impl<T: Wake + Send + Sync + 'static> Borrowed<T> {
     );
 
     unsafe fn wake(data: *const ()) {
+        #[cfg(all(tokio_unstable, feature = "taskdump"))]
+        crate::runtime::dump::capture(data);
         // SAFETY: as for clone. The borrowed waker owns no reference.
         unsafe { &*data.cast::<Arc<T>>() }.wake_by_ref();
     }
@@ -738,6 +763,12 @@ where
         self.owner.store(lane, Relaxed);
         #[cfg(all(feature = "rt", tokio_unstable))]
         let start = self.trace.as_ref().and_then(|t| t.before());
+        #[cfg(all(tokio_unstable, feature = "taskdump"))]
+        let probe = crate::runtime::dump::Scope::begin::<F>(
+            &self.dump,
+            std::ptr::from_ref(&self).cast(),
+            self.site,
+        );
         let result = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: the successful CAS uniquely claimed RUNNING. Only the
             // holder of this right may poll or destroy the pinned future.
@@ -755,6 +786,8 @@ where
             std::mem::forget(guard);
             output
         }));
+        #[cfg(all(tokio_unstable, feature = "taskdump"))]
+        drop(probe);
         #[cfg(all(feature = "rt", tokio_unstable))]
         if let Some(trace) = &self.trace {
             trace.after(start);
@@ -779,6 +812,15 @@ where
             let _current = identity::enter(self.id);
             self.finish(Err(JoinError::cancelled(Id::owner(self.id))));
         }
+    }
+
+    #[cfg(all(tokio_unstable, feature = "taskdump"))]
+    fn request_trace(self: Arc<Self>) -> Option<crate::runtime::dump::Response> {
+        let response = self.dump.request()?;
+        // Use the ordinary notification protocol. Polling a job on the
+        // caller's stack here would violate ownership and task identity.
+        self.notify(0);
+        Some(response)
     }
 
     fn id(&self) -> std::num::NonZeroU64 {

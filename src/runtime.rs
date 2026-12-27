@@ -2,6 +2,8 @@
 
 #[cfg(feature = "rt")]
 mod clock;
+#[cfg(all(tokio_unstable, feature = "taskdump"))]
+pub mod dump;
 #[cfg(feature = "rt")]
 pub use clock::LocalRuntime;
 #[cfg(feature = "rt")]

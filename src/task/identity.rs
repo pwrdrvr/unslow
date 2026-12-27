@@ -54,7 +54,7 @@ impl Id {
         })
     }
 
-    pub(super) fn owner(id: NonZeroU64) -> Self {
+    pub(crate) fn owner(id: NonZeroU64) -> Self {
         Id(Source::Owner(id))
     }
 

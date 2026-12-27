@@ -157,7 +157,12 @@ pub(crate) fn current() -> Option<Handle> {
 
 #[cfg(all(feature = "rt", tokio_unstable))]
 pub(crate) fn observed_handle() -> Option<Handle> {
-    inspect(|c| c.handle.core.recorder.is_some().then(|| c.handle.clone())).flatten()
+    // Submission under with_current uses a closure, which would hide
+    // the application call site requested by diagnostics.
+    inspect(|c| {
+        (cfg!(feature = "taskdump") || c.handle.core.recorder.is_some()).then(|| c.handle.clone())
+    })
+    .flatten()
 }
 
 pub(crate) fn local_worker(core: &Arc<Core>) -> Option<usize> {
@@ -336,6 +341,8 @@ pub(crate) fn block_in_place<F: FnOnce() -> R, R>(f: F) -> R {
     let _permit = current.as_ref().and_then(|(physical, handle)| {
         (!matches!(physical, Physical::External)).then(|| guard(handle, Scope::Blocking))
     });
+    #[cfg(all(tokio_unstable, feature = "taskdump"))]
+    let _dump = crate::runtime::dump::blocking();
     // Tokio suspends the task budget on entry. Its worker-local restoration
     // path isn't available on an Unslow worker. Save the *remaining* budget
     // outside that call, including across unwind. The body has no await.

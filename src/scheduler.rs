@@ -38,6 +38,8 @@ pub(crate) struct Core {
 // Prevent adjacent owners sharing a cache line with another Arc's header.
 #[repr(align(128))]
 pub(crate) struct Lane {
+    #[cfg(all(tokio_unstable, feature = "taskdump"))]
+    pub(crate) catalog: crate::runtime::dump::Catalog,
     pub id: usize,
     stride: usize,
     inbox_interval: u32,
@@ -138,6 +140,8 @@ const HOT_LIMIT: u8 = 3;
 
 #[derive(Default)]
 struct Queue {
+    #[cfg(all(tokio_unstable, feature = "taskdump"))]
+    checkpoint: Option<crate::runtime::dump::Checkpoint>,
     live: Registry,
     batch: Vec<Job>,
     fifo: VecDeque<Ready>,
@@ -629,6 +633,20 @@ impl Lane {
                 return None;
             }
             if q.driver == slot {
+                #[cfg(all(tokio_unstable, feature = "taskdump"))]
+                if let Some(request) = q.checkpoint.take() {
+                    drop(q);
+                    // A request can arrive while the park callback is
+                    // running. Complete that transition before replying,
+                    // even if the worker had no need to sleep in the OS.
+                    if !before_wait && let Some(wake) = &core.config.threads.unpark {
+                        crate::runtime::Threads::invoke(wake);
+                    }
+                    before_wait = true;
+                    request.respond(self.id, worker);
+                    q = lock(&self.queue);
+                    continue;
+                }
                 if q.depth() == 0 {
                     self.receive(&mut q, true);
                     if let Some(invitation) = q.burst.invitation.take()
@@ -689,6 +707,35 @@ impl Lane {
 }
 
 impl Core {
+    #[cfg(all(tokio_unstable, feature = "taskdump"))]
+    pub(crate) fn idle_checkpoints(&self) -> Vec<crate::runtime::dump::Reply> {
+        if self.config.workers == 0 {
+            return Vec::new();
+        }
+        let mut replies = Vec::new();
+        for lane in &self.lanes {
+            let mut q = lock(&lane.queue);
+            if q.active || q.closed || q.driver_polling || self.stopping.load(Acquire) {
+                continue;
+            }
+            if q.checkpoint.is_none() {
+                q.checkpoint = Some(crate::runtime::dump::Checkpoint::start());
+                lane.signals[q.driver].notify_one();
+            }
+            replies.push(q.checkpoint.as_ref().unwrap().listen());
+        }
+        replies
+    }
+
+    #[cfg(all(tokio_unstable, feature = "taskdump"))]
+    pub(crate) fn snapshot_jobs(&self) -> Vec<Job> {
+        let mut jobs = Vec::new();
+        for lane in &self.lanes {
+            lane.catalog.collect(&mut jobs);
+        }
+        jobs
+    }
+
     pub fn new(
         config: Config,
         #[cfg(feature = "rt")] driver: Option<tokio::runtime::Handle>,
@@ -700,6 +747,8 @@ impl Core {
                     // Caller-driven lanes also need a signal for slot zero.
                     let width = (config.workers - id).div_ceil(config.owners).max(1);
                     Arc::new(Lane {
+                        #[cfg(all(tokio_unstable, feature = "taskdump"))]
+                        catalog: Default::default(),
                         id,
                         stride: config.owners,
                         inbox_interval: config.inbox_interval,
@@ -960,10 +1009,16 @@ impl Core {
         let blocking = lock(&self.blocking).take();
         // First detach every queue. A destructor may wake tasks on another
         // lane, and must never run under a queue lock or before the cutoff.
+        #[cfg(all(tokio_unstable, feature = "taskdump"))]
+        let mut checkpoints = Vec::new();
         let mut detached = Vec::with_capacity(self.lanes.len());
         for lane in &self.lanes {
             let mut q = lock(&lane.queue);
             q.closed = true;
+            #[cfg(all(tokio_unstable, feature = "taskdump"))]
+            if let Some(request) = q.checkpoint.take() {
+                checkpoints.push(request);
+            }
             #[cfg(feature = "rt")]
             q.signal_driver();
             lane.receive(&mut q, false);
@@ -986,6 +1041,10 @@ impl Core {
         #[cfg(feature = "rt")]
         if let Some(pool) = blocking {
             pool.shutdown_background();
+        }
+        #[cfg(all(tokio_unstable, feature = "taskdump"))]
+        for request in checkpoints {
+            task::isolate(|| drop(request));
         }
         for (live, fifo, hot) in detached {
             // A queued task may never have suspended and entered the slab.

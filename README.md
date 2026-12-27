@@ -209,6 +209,12 @@ Use `separate_driver(true)` for independent timer and socket progress.
 The optional `test-util` feature supports virtual time on the caller-driven
 reactor, including `start_paused(true)`.
 
+To inspect a stuck task, the optional [task dump](compat/tokio/dump/README.md)
+samples a wait site and the submission location on the task's owner.
+It requires `taskdump` and `--cfg tokio_unstable` and stays out of `full`.
+A dump can trigger another poll, so use an independent timeout for a
+potentially blocked task.
+
 For sustained socket traffic on a single queue owner, the optional
 `io_batching(true)` builder setting lets the driver briefly wait while
 the worker drains a busy queue. It defaults to off because it can delay

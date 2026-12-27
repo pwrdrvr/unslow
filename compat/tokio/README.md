@@ -145,8 +145,11 @@ The unchanged `custom-executor` example passes a concrete Tokio handle
 into `tokio_util::context::TokioContext`. Unslow's handle has a different
 type. In a separate build, importing `RuntimeExt` and using `rt.wrap(f)`
 lets the foreign executor bind its socket with either dependency.
-The unstable `dump` example needs Tokio's task backtraces. Unslow has no
-equivalent. Dumping only the driver would omit the application's jobs.
+
+The unstable `dump` example lacked task backtraces in that build. The
+[new opt-in diagnostics](dump/README.md) ran it unchanged in ten signal
+tests. Nine of eleven additional dump tests passed. The other two require
+a literal Tokio symbol name. These are separate from the frozen totals.
 
 A supplemental `wheel_owner` fixture failed the foreign-scheduler case
 on **both** engines in the alternative timer path. A foreign poll can
