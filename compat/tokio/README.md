@@ -22,6 +22,11 @@ The executor's own [CPU, throughput and latency study](../../evidence/compatibil
 uses a different benchmark. The [Tokio and Rayon lab](../../regression/README.md)
 compares adapted workloads and is independently versioned.
 
+The [full performance comparison](PERFORMANCE.md) checks all 32 scheduler
+cases, seven Criterion measurements and eight HTTP workloads with the
+original scoring scripts. It finds substantial gains as well as
+confirmed regressions. See the [complete tables](TABLES.md).
+
 ## Compiled, executed and passed
 
 | Work | Crates.io Tokio | Unslow |
@@ -156,10 +161,10 @@ The raw test logs remain in the audit directory. The portable ledger
 contains outcomes, per-process durations, exit statuses and digests.
 
 The initial [one-percent probe screen](results/screen.jsonl.gz) and
-[two focused cases](results/focus.jsonl.gz) have only one process pair
-per setting. Use them to check the runner and workload counts. They
-cannot establish a performance direction. Both use the same linked
-probe binaries as the functional tests.
+[first pair of focused cases](results/focus.jsonl.gz) are short runner
+checks. The [complete series](PERFORMANCE.md) uses full counts and
+includes that first pair of focused runs. All use the same linked probe
+binaries as the functional tests.
 
 ```sh
 python3 -B compat/tokio/compare.py target/parity target/links target/screen.jsonl --scale .01
