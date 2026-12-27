@@ -17,8 +17,60 @@ use tokio::task::JoinSet;
 
 type Body = UnsyncBoxBody<Bytes, hyper::Error>;
 
-pub fn run(cfg: Config, workers: usize, caller: bool, client: bool) {
-    let mut builder = if caller {
+// The secondary placement experiment assigns each connection to one current-thread
+// runtime for life. The controller accepts and distributes sockets, but doesn't
+// own their readiness registrations after the transfer.
+struct Shards {
+    handles: Vec<tokio::runtime::Handle>,
+    stops: Vec<oneshot::Sender<()>>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Shards {
+    fn start(count: usize) -> Self {
+        let mut handles = Vec::new();
+        let mut stops = Vec::new();
+        let mut threads = Vec::new();
+        for _ in 0..count {
+            let (ready, started) = std::sync::mpsc::sync_channel(1);
+            let (stop, done) = oneshot::channel::<()>();
+            threads.push(std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                assert_eq!(rt.metrics().num_workers(), 1);
+                ready.send(rt.handle().clone()).unwrap();
+                rt.block_on(done).unwrap();
+            }));
+            handles.push(started.recv().unwrap());
+            stops.push(stop);
+        }
+        Self {
+            handles,
+            stops,
+            threads,
+        }
+    }
+
+    fn get(&self, index: usize) -> Option<&tokio::runtime::Handle> {
+        let n = self.handles.len();
+        (n != 0).then(|| &self.handles[index % n])
+    }
+
+    fn stop(self) {
+        for stop in self.stops {
+            stop.send(()).unwrap();
+        }
+        for thread in self.threads {
+            thread.join().unwrap();
+        }
+    }
+}
+
+pub fn run(cfg: Config, workers: usize, caller: bool, client: bool, sharded: bool) {
+    let shards = Shards::start(if sharded { workers } else { 0 });
+    let mut builder = if caller || sharded {
         tokio::runtime::Builder::new_current_thread()
     } else {
         let mut builder = tokio::runtime::Builder::new_multi_thread();
@@ -26,12 +78,16 @@ pub fn run(cfg: Config, workers: usize, caller: bool, client: bool) {
         builder
     };
     let rt = builder.enable_all().build().unwrap();
-    assert_eq!(rt.metrics().num_workers(), workers);
+    assert_eq!(
+        rt.metrics().num_workers(),
+        if sharded { 1 } else { workers }
+    );
     if client {
-        rt.block_on(call(cfg));
+        rt.block_on(call(cfg, &shards));
     } else {
-        rt.block_on(listen(cfg));
+        rt.block_on(listen(cfg, &shards));
     }
+    shards.stop();
 }
 
 fn verify_worker() {
@@ -166,7 +222,7 @@ async fn serve(s: TcpStream, cfg: Config, data: Bytes) -> u64 {
     state.calls.load(Ordering::Relaxed)
 }
 
-async fn listen(cfg: Config) {
+async fn listen(cfg: Config, shards: &Shards) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let data = blob(cfg.size, 0);
     let prices = Arc::new(cart::Prices::new());
@@ -191,12 +247,21 @@ async fn listen(cfg: Config) {
                 stream.set_nodelay(true).unwrap();
                 let bytes=data.clone();
                 let db=prices.clone();
+                if let Some(handle) = shards.get(connections as usize) {
+                    let socket = stream.into_std().unwrap();
+                    tasks.spawn_on(async move {
+                        verify_worker();
+                        let stream = TcpStream::from_std(socket).unwrap();
+                        serve(stream,cfg,bytes).await
+                    },handle);
+                } else {
+                    tasks.spawn(async move{
+                        verify_worker();
+                        if cfg.route==Route::Prices {db.serve(stream).await}
+                        else {serve(stream,cfg,bytes).await}
+                    });
+                }
                 connections+=1;
-                tasks.spawn(async move{
-                    verify_worker();
-                    if cfg.route==Route::Prices {db.serve(stream).await}
-                    else {serve(stream,cfg,bytes).await}
-                });
             }
         }
     }
@@ -322,7 +387,7 @@ async fn lane(cfg: Config, n: usize, phase: Arc<Phase>) -> Samples {
     data
 }
 
-async fn call(cfg: Config) {
+async fn call(cfg: Config, shards: &Shards) {
     let barrier = || Barrier::new(cfg.lanes + 1);
     let phase = Arc::new(Phase {
         warm: barrier(),
@@ -332,7 +397,12 @@ async fn call(cfg: Config) {
     });
     let mut tasks = JoinSet::new();
     for n in 0..cfg.lanes {
-        tasks.spawn(lane(cfg, n, phase.clone()));
+        let client = lane(cfg, n, phase.clone());
+        if let Some(handle) = shards.get(n) {
+            tasks.spawn_on(client, handle);
+        } else {
+            tasks.spawn(client);
+        }
     }
     phase.warm.wait().await;
     emit(json!({"warm":cfg.lanes*WARM,"owner":OWNER}));

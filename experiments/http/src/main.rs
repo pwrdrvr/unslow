@@ -120,9 +120,14 @@ fn main() {
         assert_eq!(workers, 1);
     }
     let caller = engine.ends_with("-ct");
+    let shards = engine.ends_with("-sharded");
     match engine {
-        "tokio" | "tokio-ct" => stock::run(config, workers, caller, client),
-        "unslow" | "unslow-ct" => owner::run(config, workers, caller, client),
+        "tokio" | "tokio-ct" | "tokio-sharded" => {
+            stock::run(config, workers, caller, client, shards)
+        }
+        "unslow" | "unslow-ct" | "unslow-sharded" => {
+            owner::run(config, workers, caller, client, shards)
+        }
         _ => panic!("engine"),
     }
 }

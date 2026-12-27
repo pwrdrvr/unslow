@@ -28,7 +28,9 @@ CASES = {
 ARMS = (("tokio", "tokio"), ("unslow", "tokio"), ("tokio", "unslow"), ("unslow", "unslow"))
 # Each arm once per position and each directed neighbor once per four blocks.
 ORDERS = ((0, 1, 3, 2), (1, 2, 0, 3), (2, 3, 1, 0), (3, 0, 2, 1))
-PANELS = ("pool", "caller", "oha", "paced")
+PRIMARY = ("pool", "caller", "oha", "paced")
+PLACEMENT = ("web4", "load3")
+PANELS = PRIMARY + PLACEMENT
 
 
 def require(ok, message):
@@ -57,6 +59,9 @@ def plan(panel, blocks, smoke=False):
                 if panel == "caller":
                     server += "-ct"
                     client += "-ct"
+                if panel in PLACEMENT:
+                    engine = ("tokio", "unslow", "tokio-sharded", "unslow-sharded")[i]
+                    server, client = (engine, "tokio") if panel == "web4" else ("tokio", engine)
                 yield dict(
                     panel=panel,
                     case=c,
