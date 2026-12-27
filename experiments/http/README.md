@@ -34,6 +34,12 @@ and echo in all 96 matched pairs on 32 Intel vCPUs. Every one used
 more combined CPU. We checked 43,008 HTTP/1.1 sockets at the server.
 Every socket carried at least 23 calls.
 
+**[Serving the basket at a specified rate](wide/results/intel-service/README.md)**
+gave a different result. At 125,000 requests/s with eight child tasks,
+Unslow saved CPU but p99 rose. At 50,000 requests/s Unslow cost more
+CPU with both handler designs. The paced tests use the released oha
+client and a TCP catalog in a separate process.
+
 **[Check worker count first](wide/results/intel-followup/README.md).**
 Eight stock Tokio workers used less combined CPU than 32 Unslow workers
 on the same 32 Intel vCPUs in all 16 echo pairs. The proxy and basket

@@ -28,6 +28,7 @@ from wide import (
     proxy_width,
     replay,
     replication,
+    service,
     transfers,
     upstream,
     width,
@@ -40,6 +41,7 @@ LAYOUTS = "9d0eb763ea58a758ff4e1f5682ee09c1b5129f11"
 PROXY = "ac8f5c404ffdd0627b7588e475ffd475f745f448"
 CLIENTS = "2ca94cae7f5a418a63da179fd5fbe77f2317fa9a"
 TRANSFERS = "f94fd2eb1210f30359590a90068782161341d2c9"
+SERVICE = "09947706ae83c5ac2abce1e4ee9b9361e810a680"
 
 
 def small():
@@ -157,6 +159,7 @@ def main():
         ("intel-proxy", PROXY, "x86_64", 16, 1),
         ("intel-clients", CLIENTS, "x86_64", 16, 2),
         ("intel-transfers", TRANSFERS, "x86_64", 16, 2),
+        ("intel-service", SERVICE, "x86_64", 16, 2),
     ):
         folder = WIDE / name
         with redirect_stdout(io.StringIO()):
@@ -169,6 +172,8 @@ def main():
                 actual(folder)
             elif revision == TRANSFERS:
                 transfers.output(folder, True)
+            elif revision == SERVICE:
+                service.output(folder, True)
             else:
                 layout(folder)
         counts = inventory(folder, files, machine(folder, revision, arch, cores))

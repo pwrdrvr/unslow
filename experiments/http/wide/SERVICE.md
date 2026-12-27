@@ -1,5 +1,8 @@
 # From a price lookup to an HTTP response
 
+[Intel results](results/intel-service/README.md) show where the
+CPU comparison changed sign and how both handlers fared at each load.
+
 The [first results](results/intel-followup/README.md) show a pool
 benefit with eight child tasks per basket at maximum load. Would a
 server benefit at a specified rate? What if the application handles
