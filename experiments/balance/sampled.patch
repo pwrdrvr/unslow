@@ -1,0 +1,309 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -5,9 +5,11 @@
+ #[cfg(feature = "tokio")]
+ mod io_batch;
+ mod metrics;
++mod recovery;
+ mod rejoin;
+ #[cfg(feature = "tokio")]
+ pub(crate) use io_batch::IoGate;
++use recovery::Merge;
+
+ use crate::lock;
+ use crate::runtime::{Config, Metrics};
+@@ -99,6 +101,7 @@
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ enum Reason {
+     Overload,
++    Recovery,
+     Delay,
+     Peer,
+     Stall,
+@@ -182,6 +185,10 @@
+                 self.stats.peer_moves += 1;
+             }
+             Reason::Overload => self.stats.overload_moves += 1,
++            Reason::Recovery => {
++                self.stats.overload_moves += 1;
++                self.stats.recovery_moves += 1;
++            }
+             Reason::Delay => self.stats.delay_moves += 1,
+             Reason::Stall => self.stats.stall_moves += 1,
+         }
+@@ -940,6 +947,7 @@
+             m.batches += q.stats.batches;
+             m.handoffs += q.stats.handoffs;
+             m.overload_moves += q.stats.overload_moves;
++            m.recovery_moves += q.stats.recovery_moves;
+             m.delay_moves += q.stats.delay_moves;
+             m.stall_moves += q.stats.stall_moves;
+             m.peer_moves += q.stats.peer_moves;
+@@ -1006,12 +1014,14 @@
+ // read for detecting a stall. A changed sequence always resets the observation.
+ #[derive(Clone, Copy)]
+ struct Observation {
++    depth: usize,
+     turn: u64,
+     since: Instant,
+ }
+
+ impl Observation {
+     fn stalled(&mut self, q: &Queue, now: Instant, threshold: Duration) -> bool {
++        self.depth = q.depth();
+         if !q.driver_polling || self.turn != q.stats.polls {
+             self.turn = q.stats.polls;
+             self.since = now;
+@@ -1029,6 +1039,9 @@
+
+ struct Balancer {
+     observed: Vec<Observation>,
++    pending: Vec<Merge>,
++    enabled: bool,
++    idle_return: bool,
+     idle: Vec<usize>,
+     // Rescue-only destinations. A turn denotes a spare on a stalled
+     // lane. None denotes a former receiver that has already drained.
+@@ -1039,8 +1052,12 @@
+ impl Balancer {
+     fn new(owners: usize) -> Self {
+         Self {
++            idle_return: std::env::var_os("UNSLOW_TEST_IDLE").is_some(),
++            enabled: std::env::var_os("UNSLOW_TEST_DISABLE").is_none(),
++            pending: Vec::new(),
+             observed: vec![
+                 Observation {
++                    depth: 0,
+                     turn: 0,
+                     since: Instant::now()
+                 };
+@@ -1150,12 +1167,24 @@
+                 let Some((destination, reserve_turn)) = destination else {
+                     break;
+                 };
+-                Self::transfer(core, request, destination, reserve_turn, now);
++                Self::transfer(
++                    &mut self.pending,
++                    core,
++                    request,
++                    destination,
++                    reserve_turn,
++                    now,
++                );
+             }
+         }
++        if self.enabled {
++            self.pending
++                .retain_mut(|m| m.check(core, &self.observed, now, self.idle_return));
++        }
+     }
+
+     fn transfer(
++        pending: &mut Vec<Merge>,
+         core: &Core,
+         request: &Request,
+         destination: usize,
+@@ -1212,6 +1241,9 @@
+             dst.handoff(slot);
+             target.signals[slot].notify_one();
+         }
++        if reason == Reason::Stall {
++            Merge::record(pending, request.source, destination, &src, &dst, now, count);
++        }
+         Self::send(&mut src, target, &mut dst, reason, count, now);
+     }
+
+--- /dev/null
++++ b/src/scheduler/recovery.rs
+@@ -0,0 +1,132 @@
++//! Revisit a rescue only when the old driver resumes with a light queue.
++//! State lives on the coordinator. No timestamps on tasks or worker turns.
++use super::{Balancer, Core, Instant, Observation, Queue, Reason};
++use std::sync::atomic::Ordering::Acquire;
++
++#[derive(Clone, Copy)]
++struct Endpoint {
++    id: usize,
++    activations: u64,
++    arrivals: u64,
++    handoffs: u64,
++    turn: u64,
++}
++
++impl Endpoint {
++    fn new(id: usize, q: &Queue) -> Self {
++        Self {
++            id,
++            activations: q.stats.activations,
++            arrivals: q.stats.spawns - q.stats.nested_spawns + q.remote_wakes,
++            handoffs: q.stats.handoffs,
++            turn: q.stats.polls,
++        }
++    }
++
++    fn matches(self, q: &Queue, sent: Instant) -> bool {
++        !q.closed
++            && q.last_move == Some(sent)
++            && q.stats.activations == self.activations
++            && q.stats.handoffs == self.handoffs
++            && q.stats.spawns - q.stats.nested_spawns + q.remote_wakes == self.arrivals
++    }
++}
++
++pub(super) struct Merge {
++    origin: Endpoint,
++    helper: Endpoint,
++    sent: Instant,
++    limit: usize,
++    light: Option<(Instant, u64, u64)>,
++}
++
++impl Merge {
++    pub(super) fn record(
++        pending: &mut Vec<Self>,
++        source: usize,
++        target: usize,
++        src: &Queue,
++        dst: &Queue,
++        now: Instant,
++        count: usize,
++    ) {
++        // One check per pair. A later transfer supersedes the old one.
++        pending.retain(|r| {
++            ![r.origin.id, r.helper.id]
++                .iter()
++                .any(|&i| i == source || i == target)
++        });
++        if count >= 2 && dst.active && dst.driver_polling {
++            pending.push(Self {
++                origin: Endpoint::new(source, src),
++                helper: Endpoint::new(target, dst),
++                sent: now,
++                limit: count.min(256),
++                light: None,
++            });
++        }
++    }
++
++    pub(super) fn check(
++        &mut self,
++        core: &Core,
++        seen: &[Observation],
++        now: Instant,
++        idle: bool,
++    ) -> bool {
++        let lane = &core.lanes[self.origin.id];
++        let helper = &core.lanes[self.helper.id];
++        let low = seen[lane.id];
++        let high = seen[helper.id];
++        if high.turn <= self.helper.turn || low.turn <= self.origin.turn {
++            return true;
++        }
++        if low.depth > 1 || high.depth < low.depth + 4 {
++            return false;
++        }
++        let config = &core.config;
++        let first = *self.light.get_or_insert((now, low.turn, high.turn));
++        if now.saturating_duration_since(first.0) < config.delay
++            || now.saturating_duration_since(self.sent) < config.cooldown
++            || high.turn == first.2
++            || (low.turn == first.1 && !idle)
++        {
++            return true;
++        }
++        let Ok(mut dst) = lane.queue.try_lock() else {
++            return true;
++        };
++        if !self.origin.matches(&dst, self.sent)
++            || lane.pending.load(Acquire)
++            || (!idle && !dst.active)
++        {
++            return false;
++        }
++        if dst.active
++            && (!dst.driver_polling
++                || dst.stats.polls == first.1
++                || (dst.stats.polls == low.turn
++                    && now.saturating_duration_since(low.since) >= config.stall))
++        {
++            return true;
++        }
++        let Ok(mut src) = helper.queue.try_lock() else {
++            return true;
++        };
++        if !src.active || !self.helper.matches(&src, self.sent) || helper.pending.load(Acquire) {
++            return false;
++        }
++        if !src.driver_polling
++            || (src.stats.polls == high.turn
++                && now.saturating_duration_since(high.since) >= config.stall)
++        {
++            return true;
++        }
++        let send = (src.depth().saturating_sub(dst.depth()) / 2).min(self.limit);
++        if dst.depth() > 1 || send < 2 {
++            return false;
++        }
++        Balancer::send(&mut src, lane, &mut dst, Reason::Recovery, send, now);
++        false
++    }
++}
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -798,6 +798,8 @@
+     pub handoffs: u64,
+     /// Items moved due to queue depth.
+     pub overload_moves: u64,
++    /// Subset of overload moves following an earlier stall rescue.
++    pub recovery_moves: u64,
+     /// Items moved due to queue age.
+     pub delay_moves: u64,
+     /// Items rescued from a stalled driver.
+--- a/examples/compare.rs
++++ b/examples/compare.rs
+@@ -111,12 +111,35 @@
+ ) {
+     black_box(run(s.warmup()));
+     let before = metrics();
++    let snapshot = |m: &Metrics| {
++        (0..m.worker_threads)
++            .map(|i| {
++                [
++                    m.worker_poll_count(i),
++                    m.worker_total_busy_duration(i).as_nanos() as u64,
++                    m.worker_park_count(i),
++                ]
++            })
++            .collect::<Vec<_>>()
++    };
++    let counters_before = before.as_ref().map(snapshot);
+     let usage = Usage::now();
+     let start = Instant::now();
+     let batches = run(s);
+     let elapsed = start.elapsed();
+     let cpu = Usage::now().since(usage);
+     let after = metrics();
++    if let Some(first) = counters_before {
++        let last = snapshot(after.as_ref().unwrap());
++        let counters: Vec<[u64; 3]> = last
++            .into_iter()
++            .zip(first)
++            .map(|(b, a)| std::array::from_fn(|i| b[i] - a[i]))
++            .collect();
++        let recovered =
++            after.as_ref().unwrap().recovery_moves - before.as_ref().unwrap().recovery_moves;
++        eprintln!("[{counters:?},{recovered}]");
++    }
+
+     // Freeze clocks and process counters before validation or sorting.
+     let mut checksum = 0u64;
+@@ -246,6 +269,9 @@
+         "unslow1" | "unslow4" => {
+             let factor = if engine == "unslow4" { 4 } else { 1 };
+             let mut b = unslow::Builder::new_multi_thread();
++            if let Ok(value) = std::env::var("UNSLOW_TEST_STALL_US") {
++                b.stall_threshold(std::time::Duration::from_micros(value.parse().unwrap()));
++            }
+             b.cpu_budget(budget)
+                 .threads_per_cpu(factor)
+                 .busy_target(100 / factor);

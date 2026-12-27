@@ -1,0 +1,40 @@
+--- a/examples/compare.rs
++++ b/examples/compare.rs
+@@ -111,12 +111,27 @@
+ ) {
+     black_box(run(s.warmup()));
+     let before = metrics();
++    let snapshot = |m: &Metrics| {
++        (0..m.worker_threads).map(|i| [
++            m.worker_poll_count(i),
++            m.worker_total_busy_duration(i).as_nanos() as u64,
++            m.worker_park_count(i),
++        ]).collect::<Vec<_>>()
++    };
++    let counters_before = before.as_ref().map(snapshot);
+     let usage = Usage::now();
+     let start = Instant::now();
+     let batches = run(s);
+     let elapsed = start.elapsed();
+     let cpu = Usage::now().since(usage);
+     let after = metrics();
++    if let Some(first) = counters_before {
++        let last = snapshot(after.as_ref().unwrap());
++        let counters: Vec<[u64; 3]> = last.into_iter().zip(first)
++            .map(|(b, a)| std::array::from_fn(|i| b[i] - a[i]))
++            .collect();
++        eprintln!("{counters:?}");
++    }
+
+     // Freeze clocks and process counters before validation or sorting.
+     let mut checksum = 0u64;
+@@ -246,6 +261,9 @@
+         "unslow1" | "unslow4" => {
+             let factor = if engine == "unslow4" { 4 } else { 1 };
+             let mut b = unslow::Builder::new_multi_thread();
++            if let Ok(value) = std::env::var("UNSLOW_TEST_STALL_US") {
++                b.stall_threshold(std::time::Duration::from_micros(value.parse().unwrap()));
++            }
+             b.cpu_budget(budget)
+                 .threads_per_cpu(factor)
+                 .busy_target(100 / factor);

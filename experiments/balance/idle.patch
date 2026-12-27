@@ -1,0 +1,243 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -5,9 +5,11 @@
+ #[cfg(feature = "tokio")]
+ mod io_batch;
+ mod metrics;
++mod recovery;
+ mod rejoin;
+ #[cfg(feature = "tokio")]
+ pub(crate) use io_batch::IoGate;
++use recovery::Recovery;
+
+ use crate::lock;
+ use crate::runtime::{Config, Metrics};
+@@ -99,6 +101,7 @@
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ enum Reason {
+     Overload,
++    Recovery,
+     Delay,
+     Peer,
+     Stall,
+@@ -182,6 +185,10 @@
+                 self.stats.peer_moves += 1;
+             }
+             Reason::Overload => self.stats.overload_moves += 1,
++            Reason::Recovery => {
++                self.stats.overload_moves += 1;
++                self.stats.recovery_moves += 1;
++            }
+             Reason::Delay => self.stats.delay_moves += 1,
+             Reason::Stall => self.stats.stall_moves += 1,
+         }
+@@ -940,6 +947,7 @@
+             m.batches += q.stats.batches;
+             m.handoffs += q.stats.handoffs;
+             m.overload_moves += q.stats.overload_moves;
++            m.recovery_moves += q.stats.recovery_moves;
+             m.delay_moves += q.stats.delay_moves;
+             m.stall_moves += q.stats.stall_moves;
+             m.peer_moves += q.stats.peer_moves;
+@@ -1029,6 +1037,8 @@
+
+ struct Balancer {
+     observed: Vec<Observation>,
++    recoveries: Vec<Option<Recovery>>,
++    recovery_enabled: bool,
+     idle: Vec<usize>,
+     // Rescue-only destinations. A turn denotes a spare on a stalled
+     // lane. None denotes a former receiver that has already drained.
+@@ -1039,6 +1049,8 @@
+ impl Balancer {
+     fn new(owners: usize) -> Self {
+         Self {
++            recovery_enabled: std::env::var_os("UNSLOW_TEST_DISABLE").is_none(),
++            recoveries: vec![None; owners],
+             observed: vec![
+                 Observation {
+                     turn: 0,
+@@ -1120,7 +1132,12 @@
+                 let pressure = if q.burst.slow(now) {
+                     Some(Reason::Overload)
+                 } else {
+-                    q.pressure(config)
++                    q.pressure(config).or_else(|| {
++                        (self.recovery_enabled
++                            && advanced
++                            && self.recoveries[lane.id].is_some_and(|v| v.ready(&q, config, now)))
++                        .then_some(Reason::Recovery)
++                    })
+                 };
+                 if let Some(reason) = pressure {
+                     self.requests.push(Request {
+@@ -1150,12 +1167,20 @@
+                 let Some((destination, reserve_turn)) = destination else {
+                     break;
+                 };
+-                Self::transfer(core, request, destination, reserve_turn, now);
++                Self::transfer(
++                    &mut self.recoveries,
++                    core,
++                    request,
++                    destination,
++                    reserve_turn,
++                    now,
++                );
+             }
+         }
+     }
+
+     fn transfer(
++        recoveries: &mut [Option<Recovery>],
+         core: &Core,
+         request: &Request,
+         destination: usize,
+@@ -1197,10 +1222,15 @@
+             if dst.active {
+                 return;
+             }
+-            let Some(reason) = src.pressure(config) else {
++            if let Some(reason) = src.pressure(config) {
++                (reason, src.depth() / 2)
++            } else if request.reason == Reason::Recovery
++                && recoveries[request.source].is_some_and(|r| r.ready(&src, config, now))
++            {
++                (Reason::Recovery, src.depth().div_ceil(2))
++            } else {
+                 return;
+-            };
+-            (reason, src.depth() / 2)
++            }
+         };
+         if let Some(turn) = reserve_turn
+             && turn == dst.stats.polls
+@@ -1212,7 +1242,22 @@
+             dst.handoff(slot);
+             target.signals[slot].notify_one();
+         }
++        // Allow at most one future split per rescue that merged queues.
++        // The remaining allowance follows the two halves without growing.
++        let (kept, given) = match reason {
++            Reason::Stall if count >= 2 && dst.active => {
++                let prev = recoveries[destination].map_or(0, |r| r.remaining(&dst));
++                (0, (prev + 1).min(config.owners - 1))
++            }
++            Reason::Recovery => {
++                let rest = recoveries[request.source].unwrap().remaining(&src) - 1;
++                (rest.div_ceil(2), rest / 2)
++            }
++            _ => (0, 0),
++        };
+         Self::send(&mut src, target, &mut dst, reason, count, now);
++        recoveries[request.source] = Recovery::record(&src, now, kept);
++        recoveries[destination] = Recovery::record(&dst, now, given);
+     }
+
+     fn send(
+--- /dev/null
++++ b/src/scheduler/recovery.rs
+@@ -0,0 +1,44 @@
++//! A stalled driver can leave many independent clients running on a
++//! single busy helper. When the clients each replace their ready child
++//! on every turn, individual ready entries never need to age.
++use super::{Config, Instant, Queue};
++
++#[derive(Clone, Copy)]
++pub(super) struct Recovery {
++    sent: Instant,
++    activation: u64,
++    external: u64,
++    polls: u64,
++    splits: usize,
++}
++
++impl Recovery {
++    pub(super) fn record(q: &Queue, now: Instant, splits: usize) -> Option<Self> {
++        (splits != 0).then_some(Self {
++            sent: now,
++            activation: q.stats.activations,
++            external: q.stats.spawns - q.stats.nested_spawns,
++            polls: q.stats.polls,
++            splits,
++        })
++    }
++
++    pub(super) fn remaining(&self, q: &Queue) -> usize {
++        if q.last_move == Some(self.sent)
++            && q.active
++            && q.stats.activations == self.activation
++            && q.stats.spawns - q.stats.nested_spawns == self.external
++        {
++            self.splits
++        } else {
++            0
++        }
++    }
++
++    pub(super) fn ready(&self, q: &Queue, config: &Config, now: Instant) -> bool {
++        q.depth() >= 3
++            && self.remaining(q) > 0
++            && now.saturating_duration_since(self.sent) >= config.delay
++            && q.stats.polls.saturating_sub(self.polls) > q.depth() as u64
++    }
++}
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -798,6 +798,8 @@
+     pub handoffs: u64,
+     /// Items moved due to queue depth.
+     pub overload_moves: u64,
++    /// Subset of overload moves following an earlier stall rescue.
++    pub recovery_moves: u64,
+     /// Items moved due to queue age.
+     pub delay_moves: u64,
+     /// Items rescued from a stalled driver.
+--- a/examples/compare.rs
++++ b/examples/compare.rs
+@@ -111,12 +111,35 @@
+ ) {
+     black_box(run(s.warmup()));
+     let before = metrics();
++    let snapshot = |m: &Metrics| {
++        (0..m.worker_threads)
++            .map(|i| {
++                [
++                    m.worker_poll_count(i),
++                    m.worker_total_busy_duration(i).as_nanos() as u64,
++                    m.worker_park_count(i),
++                ]
++            })
++            .collect::<Vec<_>>()
++    };
++    let counters_before = before.as_ref().map(snapshot);
+     let usage = Usage::now();
+     let start = Instant::now();
+     let batches = run(s);
+     let elapsed = start.elapsed();
+     let cpu = Usage::now().since(usage);
+     let after = metrics();
++    if let Some(first) = counters_before {
++        let last = snapshot(after.as_ref().unwrap());
++        let counters: Vec<[u64; 3]> = last
++            .into_iter()
++            .zip(first)
++            .map(|(b, a)| std::array::from_fn(|i| b[i] - a[i]))
++            .collect();
++        let recovered =
++            after.as_ref().unwrap().recovery_moves - before.as_ref().unwrap().recovery_moves;
++        eprintln!("[{counters:?},{recovered}]");
++    }
+
+     // Freeze clocks and process counters before validation or sorting.
+     let mut checksum = 0u64;
+@@ -246,6 +269,9 @@
+         "unslow1" | "unslow4" => {
+             let factor = if engine == "unslow4" { 4 } else { 1 };
+             let mut b = unslow::Builder::new_multi_thread();
++            if let Ok(value) = std::env::var("UNSLOW_TEST_STALL_US") {
++                b.stall_threshold(std::time::Duration::from_micros(value.parse().unwrap()));
++            }
+             b.cpu_budget(budget)
+                 .threads_per_cpu(factor)
+                 .busy_target(100 / factor);

@@ -250,6 +250,12 @@ owners and 128 queued children, median p99 time to first poll fell from
 1.56 ms to 0.94 ms on U1. Tokio reached 0.08 ms on that workload. A
 single blocked parent with one child gives different results.
 
+A rescue can also leave a helper with too many long-lived clients. The
+[post-rescue comparison](experiments/balance/README.md) includes two
+copies of the same baseline so you can see run-to-run variation. Returning
+work evened out some poll counts without a consistent improvement in
+process CPU and elapsed time. We kept the original policy.
+
 ## Tokio and Rayon regression lab
 
 The [separate regression workspace](regression/README.md) exercises async,
