@@ -1,0 +1,319 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -66,6 +66,20 @@
+     Free(usize),
+ }
+
++// The first idle transition holds the home queue until registration
++// is visible. An unused reservation leaves the registry unchanged.
++pub(crate) struct Registration<'a>(std::sync::MutexGuard<'a, Queue>);
++
++impl Registration<'_> {
++    pub fn key(&self) -> usize {
++        self.0.live.next()
++    }
++
++    pub fn insert(mut self, task: Job) {
++        self.0.live.insert(task);
++    }
++}
++
+ #[derive(Default)]
+ struct Registry {
+     slots: Vec<Entry>,
+@@ -89,13 +103,21 @@
+         }
+     }
+
+-    fn remove(&mut self, index: usize) {
+-        debug_assert!(matches!(self.slots[index], Entry::Live(_)));
+-        self.slots[index] = Entry::Free(self.free.unwrap_or(usize::MAX));
++    fn remove(&mut self, index: usize) -> Job {
++        let free = Entry::Free(self.free.unwrap_or(usize::MAX));
++        let Entry::Live(job) = std::mem::replace(&mut self.slots[index], free) else {
++            unreachable!()
++        };
+         self.free = Some(index);
++        job
+     }
+ }
+
++enum WakeItem<'a> {
++    Registered(usize, &'a AtomicUsize, usize),
++    Owned(Job),
++}
++
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ enum Reason {
+     Overload,
+@@ -514,7 +536,11 @@
+         self.stride > 1 || self.signals.len() > 1
+     }
+
+-    fn push(&self, task: Job, wake: bool) {
++    pub fn move_registered(&self, key: usize, cell: &AtomicUsize, empty: usize, wake: bool) {
++        self.push(WakeItem::Registered(key, cell, empty), wake)
++    }
++
++    fn push(&self, item: WakeItem<'_>, wake: bool) {
+         let mut q = lock(&self.queue);
+         if q.closed {
+             // Only an idle -> notified transition gets here. Idle tasks
+@@ -523,6 +549,14 @@
+             // through an arbitrarily deep chain of join waiters.
+             return;
+         }
++        let task = match item {
++            WakeItem::Owned(job) => job,
++            WakeItem::Registered(index, cell, empty) => {
++                let job = q.live.remove(index);
++                cell.store(empty, Relaxed);
++                job
++            }
++        };
+         if !q.active && q.workers[q.driver].exchange.is_some() {
+             q.response(wake, task.id());
+         }
+@@ -560,7 +594,7 @@
+     // owner. The task's registry never changes lanes.
+     pub fn enqueue(&self, owner: usize, task: Job, wake: bool) {
+         if owner == self.id {
+-            self.push(task, wake);
++            self.push(WakeItem::Owned(task), wake);
+         } else if let Some(core) = self.core.upgrade() {
+             let fallback = if wake && core.config.peer_recovery {
+                 self.rejoin(&core, owner, task)
+@@ -568,19 +602,14 @@
+                 Err(task)
+             };
+             if let Err(task) = fallback {
+-                core.lanes[owner].push(task, wake);
++                core.lanes[owner].push(WakeItem::Owned(task), wake);
+             }
+         }
+     }
+
+-    pub fn retain(&self, task: Job) -> Option<usize> {
+-        let mut q = lock(&self.queue);
+-        if q.closed {
+-            return None;
+-        }
+-        let index = q.live.next();
+-        q.live.insert(task);
+-        Some(index)
++    pub fn registration(&self) -> Option<Registration<'_>> {
++        let q = lock(&self.queue);
++        (!q.closed).then_some(Registration(q))
+     }
+
+     pub fn retire(&self, key: usize) {
+@@ -904,7 +933,7 @@
+             let Some(task) = lane.next(worker, self, yielded.take()) else {
+                 return std::task::Poll::Ready(());
+             };
+-            yielded = task.run(lane.id);
++            yielded = task.run(lane);
+             std::task::Poll::Pending
+         });
+         lock(&lane.queue).workers[slot].finish();
+--- a/src/task.rs
++++ b/src/task.rs
+@@ -380,7 +380,7 @@
+
+ pub(crate) trait Runnable: Send + Sync {
+     /// Return the existing queue reference if this poll owes a wake.
+-    fn run(self: Arc<Self>, lane: usize) -> Option<Job>;
++    fn run(self: Arc<Self>, lane: &Lane) -> Option<Job>;
+     fn abort(self: Arc<Self>);
+     fn close(&self);
+     fn finished(&self) -> bool;
+@@ -524,6 +524,10 @@
+         }
+     }
+ }
++
++const FIRST: usize = usize::MAX;
++const AGAIN: usize = usize::MAX - 1;
++const STICKY: usize = 1 << (usize::BITS - 1);
+
+ struct Task<F: Future> {
+     #[cfg(all(feature = "tokio", tokio_unstable))]
+@@ -558,7 +562,7 @@
+         state: AtomicU8::new(NOTIFIED),
+         owner: AtomicUsize::new(home.id),
+         home: home.clone(),
+-        key: AtomicUsize::new(usize::MAX),
++        key: AtomicUsize::new(FIRST),
+         completion: Completion {
+             phase: AtomicU8::new(OPEN),
+             result: UnsafeCell::new(None),
+@@ -611,7 +615,12 @@
+         let old = self.state.fetch_or(NOTIFIED | flags, AcqRel);
+         if old & (DONE | NOTIFIED | RUNNING) == 0 {
+             let owner = self.owner.load(Relaxed);
+-            self.home.enqueue(owner, self.clone(), flags == 0);
++            let key = self.key.load(Relaxed);
++            if owner == self.home.id && key < STICKY {
++                self.home.move_registered(key, &self.key, AGAIN, flags == 0);
++            } else {
++                self.home.enqueue(owner, self.clone(), flags == 0);
++            }
+         }
+     }
+
+@@ -628,7 +637,9 @@
+             );
+             isolate(|| drop(old));
+         }
+-        self.home.retire(self.key.load(Relaxed));
++        let key = self.key.load(Relaxed);
++        self.home
++            .retire(if key < AGAIN { key & !STICKY } else { FIRST });
+         self.state.store(DONE, Release);
+         #[cfg(all(feature = "tokio", tokio_unstable))]
+         if matches!(&result, Err(e) if e.is_panic()) {
+@@ -641,29 +652,48 @@
+         self.completion.complete(result);
+     }
+
+-    fn suspend(self: Arc<Self>) -> Option<Job> {
+-        // Until the first suspension, the queue entry or RUNNING claimant
+-        // already retains this task. Register before publishing idle so a
+-        // detached future with no stored waker survives until shutdown.
+-        let state = self.state.load(Acquire);
+-        if state == RUNNING && self.key.load(Relaxed) == usize::MAX {
+-            let Some(key) = self.home.retain(self.clone()) else {
+-                self.finish(Err(JoinError::cancelled(Id::owner(self.id))));
++    fn park(&self) -> bool {
++        self.state
++            .compare_exchange(RUNNING, 0, AcqRel, Acquire)
++            .is_ok()
++    }
++
++    fn suspend(self: Arc<Self>, lane: &Lane) -> Option<Job> {
++        if self.state.load(Acquire) == RUNNING {
++            let prior = self.key.load(Relaxed);
++            if prior >= AGAIN {
++                // Keep the home lock's lifetime independent of the task.
++                // A migrated worker does not lend us the home lane.
++                let migrated;
++                let home = if self.home.id == lane.id {
++                    lane
++                } else {
++                    migrated = self.home.clone();
++                    &migrated
++                };
++                let Some(slot) = home.registration() else {
++                    self.finish(Err(JoinError::cancelled(Id::owner(self.id))));
++                    return None;
++                };
++                let key = slot.key();
++                debug_assert!(key < STICKY - 1);
++                self.key
++                    .store(if prior == FIRST { key } else { key | STICKY }, Relaxed);
++                if self.park() {
++                    // A remote wake can race publication, but neither
++                    // retirement nor close can pass this lock.
++                    slot.insert(self);
++                    return None;
++                }
++                // We still own RUNNING. No registration was published.
++                self.key.store(prior, Relaxed);
++            } else if self.park() {
+                 return None;
+-            };
+-            self.key.store(key, Relaxed);
++            }
+         }
+         // A wake concurrent with Pending must either queue the task itself
+         // or leave exactly one enqueue for this worker. If close() observed
+         // RUNNING it delegated destruction to us, so never just clear CANCEL.
+-        if state == RUNNING
+-            && self
+-                .state
+-                .compare_exchange(RUNNING, 0, AcqRel, Acquire)
+-                .is_ok()
+-        {
+-            return None;
+-        }
+         if self
+             .state
+             .compare_exchange(RUNNING | NOTIFIED, NOTIFIED, AcqRel, Acquire)
+@@ -724,7 +754,7 @@
+     F: Future + Send + 'static,
+     F::Output: Send + 'static,
+ {
+-    fn run(self: Arc<Self>, lane: usize) -> Option<Job> {
++    fn run(self: Arc<Self>, lane: &Lane) -> Option<Job> {
+         if let Err(s) = self
+             .state
+             .compare_exchange(NOTIFIED, RUNNING, AcqRel, Acquire)
+@@ -735,7 +765,7 @@
+             return None;
+         }
+         let _current = identity::enter(self.id);
+-        self.owner.store(lane, Relaxed);
++        self.owner.store(lane.id, Relaxed);
+         #[cfg(all(feature = "tokio", tokio_unstable))]
+         let start = self.trace.as_ref().and_then(|t| t.before());
+         let result = catch_unwind(AssertUnwindSafe(|| {
+@@ -761,7 +791,7 @@
+         }
+         match result {
+             Ok(Poll::Ready(value)) => self.finish(Ok(value)),
+-            Ok(Poll::Pending) => return self.suspend(),
++            Ok(Poll::Pending) => return self.suspend(lane),
+             Err(payload) => self.finish(Err(JoinError::panicked(Id::owner(self.id), payload))),
+         }
+         None
+--- a/src/scheduler/current_thread.rs
++++ b/src/scheduler/current_thread.rs
+@@ -117,7 +117,7 @@
+     drop(q);
+     let yielded = {
+         let _worker = context::guard(&handle, Scope::Worker(0));
+-        ready.task.run(0)
++        ready.task.run(lane)
+     };
+     #[cfg(tokio_unstable)]
+     if handle.core.stopping.load(Acquire) {
+@@ -190,7 +190,7 @@
+                     drop(q);
+                     let yielded = {
+                         let _worker = context::guard(handle, Scope::Worker(0));
+-                        ready.task.run(0)
++                        ready.task.run(lane)
+                     };
+                     q = lock(&lane.queue);
+                     q.finish_turn(yielded);
+--- a/src/scheduler/blocking.rs
++++ b/src/scheduler/blocking.rs
+@@ -138,7 +138,7 @@
+                     q.workers[slot].polls += 1;
+                     q.record_move(ready.moved);
+                     drop(q);
+-                    let yielded = ready.task.run(self.id);
++                    let yielded = ready.task.run(self);
+                     q = lock(&self.queue);
+                     q.helpers.as_mut().unwrap().polling -= 1;
+                     if let Some(task) = yielded {
+--- a/src/scheduler/burst/tests.rs
++++ b/src/scheduler/burst/tests.rs
+@@ -275,7 +275,7 @@
+             arrival,
+             Arrival::OlderQueued | Arrival::OlderSibling | Arrival::Woken
+         ) {
+-            assert!(task.run(0).is_none());
++            assert!(task.run(lane).is_none());
+             if arrival == Arrival::Woken {
+                 lock(&saved).take().unwrap().wake();
+             }
+@@ -315,7 +315,7 @@
+         std::task::Poll::<()>::Pending
+     });
+     assert!(lane.inject(task, &core.stopping).is_ok());
+-    assert!(lane.next(0, &core, None).unwrap().run(0).is_none());
++    assert!(lane.next(0, &core, None).unwrap().run(lane).is_none());
+     let now = Instant::now();
+     {
+         let mut q = lock(&lane.queue);

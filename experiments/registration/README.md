@@ -4,6 +4,9 @@
 path. Sharing its lock with the next dequeue added a second protocol for
 wake, cancellation and shutdown, with no consistent CPU or latency benefit.
 
+A [later set of four alternatives](copies/README.md) kept the two
+critical sections separate and moved references between them.
+
 ## Hypothesis and implementation
 
 A task returning `Pending` without a wake must remain alive even if its

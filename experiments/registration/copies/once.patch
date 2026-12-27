@@ -1,0 +1,136 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -89,11 +89,19 @@
+         }
+     }
+
+-    fn remove(&mut self, index: usize) {
+-        debug_assert!(matches!(self.slots[index], Entry::Live(_)));
+-        self.slots[index] = Entry::Free(self.free.unwrap_or(usize::MAX));
++    fn remove(&mut self, index: usize) -> Job {
++        let free = Entry::Free(self.free.unwrap_or(usize::MAX));
++        let Entry::Live(job) = std::mem::replace(&mut self.slots[index], free) else {
++            unreachable!()
++        };
+         self.free = Some(index);
++        job
+     }
++}
++
++enum WakeItem<'a> {
++    Registered(usize, &'a AtomicUsize, usize),
++    Owned(Job),
+ }
+
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -514,7 +522,11 @@
+         self.stride > 1 || self.signals.len() > 1
+     }
+
+-    fn push(&self, task: Job, wake: bool) {
++    pub fn move_registered(&self, key: usize, cell: &AtomicUsize, empty: usize, wake: bool) {
++        self.push(WakeItem::Registered(key, cell, empty), wake)
++    }
++
++    fn push(&self, item: WakeItem<'_>, wake: bool) {
+         let mut q = lock(&self.queue);
+         if q.closed {
+             // Only an idle -> notified transition gets here. Idle tasks
+@@ -523,6 +535,14 @@
+             // through an arbitrarily deep chain of join waiters.
+             return;
+         }
++        let task = match item {
++            WakeItem::Owned(job) => job,
++            WakeItem::Registered(index, cell, empty) => {
++                let job = q.live.remove(index);
++                cell.store(empty, Relaxed);
++                job
++            }
++        };
+         if !q.active && q.workers[q.driver].exchange.is_some() {
+             q.response(wake, task.id());
+         }
+@@ -560,7 +580,7 @@
+     // owner. The task's registry never changes lanes.
+     pub fn enqueue(&self, owner: usize, task: Job, wake: bool) {
+         if owner == self.id {
+-            self.push(task, wake);
++            self.push(WakeItem::Owned(task), wake);
+         } else if let Some(core) = self.core.upgrade() {
+             let fallback = if wake && core.config.peer_recovery {
+                 self.rejoin(&core, owner, task)
+@@ -568,7 +588,7 @@
+                 Err(task)
+             };
+             if let Err(task) = fallback {
+-                core.lanes[owner].push(task, wake);
++                core.lanes[owner].push(WakeItem::Owned(task), wake);
+             }
+         }
+     }
+--- a/src/task.rs
++++ b/src/task.rs
+@@ -524,6 +524,10 @@
+         }
+     }
+ }
++
++const FIRST: usize = usize::MAX;
++const AGAIN: usize = usize::MAX - 1;
++const STICKY: usize = 1 << (usize::BITS - 1);
+
+ struct Task<F: Future> {
+     #[cfg(all(feature = "tokio", tokio_unstable))]
+@@ -558,7 +562,7 @@
+         state: AtomicU8::new(NOTIFIED),
+         owner: AtomicUsize::new(home.id),
+         home: home.clone(),
+-        key: AtomicUsize::new(usize::MAX),
++        key: AtomicUsize::new(FIRST),
+         completion: Completion {
+             phase: AtomicU8::new(OPEN),
+             result: UnsafeCell::new(None),
+@@ -611,7 +615,12 @@
+         let old = self.state.fetch_or(NOTIFIED | flags, AcqRel);
+         if old & (DONE | NOTIFIED | RUNNING) == 0 {
+             let owner = self.owner.load(Relaxed);
+-            self.home.enqueue(owner, self.clone(), flags == 0);
++            let key = self.key.load(Relaxed);
++            if owner == self.home.id && key < STICKY {
++                self.home.move_registered(key, &self.key, AGAIN, flags == 0);
++            } else {
++                self.home.enqueue(owner, self.clone(), flags == 0);
++            }
+         }
+     }
+
+@@ -628,7 +637,9 @@
+             );
+             isolate(|| drop(old));
+         }
+-        self.home.retire(self.key.load(Relaxed));
++        let key = self.key.load(Relaxed);
++        self.home
++            .retire(if key < AGAIN { key & !STICKY } else { FIRST });
+         self.state.store(DONE, Release);
+         #[cfg(all(feature = "tokio", tokio_unstable))]
+         if matches!(&result, Err(e) if e.is_panic()) {
+@@ -646,12 +657,15 @@
+         // already retains this task. Register before publishing idle so a
+         // detached future with no stored waker survives until shutdown.
+         let state = self.state.load(Acquire);
+-        if state == RUNNING && self.key.load(Relaxed) == usize::MAX {
++        let prior = self.key.load(Relaxed);
++        if state == RUNNING && prior >= AGAIN {
+             let Some(key) = self.home.retain(self.clone()) else {
+                 self.finish(Err(JoinError::cancelled(Id::owner(self.id))));
+                 return None;
+             };
+-            self.key.store(key, Relaxed);
++            debug_assert!(key < STICKY - 1);
++            self.key
++                .store(if prior == FIRST { key } else { key | STICKY }, Relaxed);
+         }
+         // A wake concurrent with Pending must either queue the task itself
+         // or leave exactly one enqueue for this worker. If close() observed
