@@ -1,5 +1,9 @@
 # Recovering locality after a rescue
 
+The [decision and final controls](RECOVERY.md) describe the measured
+reciprocal reply rule now in the runtime. The earlier trials below
+explain why a counter of wakes alone was insufficient.
+
 One stalled parent can need another worker to poll a child. If the two
 later exchange messages for the rest of their lives, that rescue can turn
 every local round trip into two cross-thread wakeups. A counter on just the

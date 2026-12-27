@@ -1,0 +1,387 @@
+diff --git a/src/scheduler/burst/tests.rs b/src/scheduler/burst/tests.rs
+index 789920c..7ad5af5 100644
+--- a/src/scheduler/burst/tests.rs
++++ b/src/scheduler/burst/tests.rs
+@@ -98,7 +98,7 @@ fn the_second_sample_distinguishes_a_cheap_start_from_a_cheap_group() {
+ }
+
+ #[test]
+-fn a_busy_idle_index_allows_one_recheck_after_two_more_turns() {
++fn busy_receivers_allow_one_recheck_after_two_more_turns() {
+     for miss_twice in [false, true] {
+         let core = pool(3);
+         submit(&core, 32);
+@@ -114,7 +114,8 @@ fn a_busy_idle_index_allows_one_recheck_after_two_more_turns() {
+                 assert_eq!(src.stats.polls, src.burst.check_turn);
+                 let sample = src.burst.sample.take().unwrap();
+                 let now = sample.start + COSTLY * (attempt + 1);
+-                let _busy = (attempt == 0 || miss_twice).then(|| lock(&core.watch.idle));
++                let _busy = (attempt == 0 || miss_twice)
++                    .then(|| [lock(&core.lanes[1].queue), lock(&core.lanes[2].queue)]);
+                 core.finish_sample(&mut src, 0, sample, now);
+                 assert_eq!(src.burst.sample.is_some(), attempt == 0);
+             }
+diff --git a/src/scheduler/burst.rs b/src/scheduler/burst.rs
+index d70d4d1..d38e873 100644
+--- a/src/scheduler/burst.rs
++++ b/src/scheduler/burst.rs
+@@ -6,7 +6,7 @@
+
+ use super::{Balancer, Core, Lane, Queue, Reason};
+ use crate::lock;
+-use std::sync::atomic::Ordering::{Acquire, Relaxed};
++use std::sync::atomic::Ordering::Acquire;
+ use std::time::{Duration, Instant};
+
+ #[cfg(test)]
+@@ -186,7 +186,7 @@ impl Core {
+             || src.burst.producer != turn
+             || src.depth() < 4
+             || (src.burst.last_export == turn && sent == 0)
+-            || (sent == 0 && self.watch.available.load(Relaxed) == usize::MAX)
++            || (sent == 0 && self.watch.available().next().is_none())
+         {
+             return;
+         }
+@@ -231,7 +231,7 @@ impl Core {
+         if !src.burst.shared {
+             if service == Service::Costly {
+                 self.share(src, owner, now);
+-                // A concurrent park can make the idle index briefly busy.
++                // A candidate can be briefly busy at a park boundary.
+                 // Do two more useful turns before one last attempt. Neither
+                 // a partial success nor a fourth-turn miss can rearm it.
+                 if !src.burst.shared
+@@ -290,20 +290,12 @@ impl Core {
+         {
+             return;
+         }
+-        let Ok(idle) = self.watch.idle.try_lock() else {
+-            return;
+-        };
+-        let mut targets = [0; MAX_HELPERS];
+-        let n = idle.owners.len().min(MAX_HELPERS);
+-        targets[..n].copy_from_slice(&idle.owners[idle.owners.len() - n..]);
+-        drop(idle);
+-
+         let mut remaining = slots;
+-        for id in targets[..n].iter().rev() {
++        for id in self.watch.available().take(MAX_HELPERS) {
+             if remaining == 0 {
+                 break;
+             }
+-            let target = &self.lanes[*id];
++            let target = &self.lanes[id];
+             let Ok(mut dst) = target.queue.try_lock() else {
+                 continue;
+             };
+diff --git a/src/scheduler/watch.rs b/src/scheduler/watch.rs
+new file mode 100644
+index 0000000..1398fc5
+--- /dev/null
++++ b/src/scheduler/watch.rs
+@@ -0,0 +1,176 @@
++//! The queue lock serializes transitions of one owner. A bit advertises
++//! availability to producers. A producer must still lock and recheck any
++//! named destination before moving work. Parked workers never search.
++use crate::lock;
++use std::sync::atomic::{AtomicU64, Ordering::*};
++use std::sync::{Condvar, Mutex};
++
++// Use one bit for the coordinator's wake request. A change of state and
++// consuming a request have the same modification order, even on ARM.
++const ARMED: u64 = 1 << 63;
++const BITS: usize = 63;
++
++#[repr(align(128))]
++struct Group {
++    bits: AtomicU64,
++    all: u64,
++}
++
++pub(super) struct Watch {
++    groups: Box<[Group]>,
++    pub(super) gate: Mutex<()>,
++    pub(super) signal: Condvar,
++    pub(super) checks: AtomicU64,
++}
++
++impl Watch {
++    pub(super) fn new(owners: usize) -> Self {
++        let groups = (0..owners)
++            .step_by(BITS)
++            .map(|base| {
++                let all = (1u64 << BITS.min(owners - base)) - 1;
++                Group {
++                    bits: AtomicU64::new(all),
++                    all,
++                }
++            })
++            .collect();
++        Self {
++            groups,
++            gate: Mutex::new(()),
++            signal: Condvar::new(),
++            checks: AtomicU64::new(0),
++        }
++    }
++
++    // Only the coordinator sets ARMED. It holds gate from before arm()
++    // until wait() releases it. A concurrent activation either defeats
++    // the CAS or owes a signal after the coordinator releases gate.
++    pub(super) fn arm(&self) -> bool {
++        for (i, g) in self.groups.iter().enumerate() {
++            if g.bits.load(Relaxed) != g.all
++                || g.bits
++                    .compare_exchange(g.all, g.all | ARMED, AcqRel, Relaxed)
++                    .is_err()
++            {
++                disarm(&self.groups[..i]);
++                return false;
++            }
++        }
++        true
++    }
++
++    pub(super) fn disarm(&self) {
++        disarm(&self.groups);
++    }
++
++    pub(super) fn active(&self) -> bool {
++        self.groups
++            .iter()
++            .any(|g| g.bits.load(Acquire) & g.all != g.all)
++    }
++
++    pub(super) fn activate(&self, id: usize) {
++        let bit = 1u64 << (id % BITS);
++        let old = self.groups[id / BITS]
++            .bits
++            .fetch_and(!(ARMED | bit), AcqRel);
++        debug_assert_ne!(old & bit, 0);
++        if old & ARMED != 0 {
++            let _guard = lock(&self.gate);
++            self.signal.notify_one();
++        }
++    }
++
++    pub(super) fn idle(&self, id: usize) {
++        let bit = 1u64 << (id % BITS);
++        let old = self.groups[id / BITS].bits.fetch_or(bit, Release);
++        debug_assert_eq!(old & bit, 0);
++    }
++
++    pub(super) fn available(&self) -> impl Iterator<Item = usize> + '_ {
++        self.groups.iter().enumerate().flat_map(|(i, g)| {
++            let mut bits = g.bits.load(Relaxed) & g.all;
++            std::iter::from_fn(move || {
++                if bits == 0 {
++                    return None;
++                }
++                let k = 63 - bits.leading_zeros() as usize;
++                bits ^= 1u64 << k;
++                Some(i * BITS + k)
++            })
++        })
++    }
++}
++
++fn disarm(groups: &[Group]) {
++    for g in groups {
++        if g.bits.load(Relaxed) & ARMED != 0 {
++            g.bits.fetch_and(!ARMED, Relaxed);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::time::Duration;
++
++    #[test]
++    fn enumerate_partial_groups_and_undo_an_incomplete_arm() {
++        for n in [1, 2, 62, 63, 64, 126, 127, 1024, 4096] {
++            let w = Watch::new(n);
++            assert!(!w.active());
++            assert!(w.arm());
++            let mut owners: Vec<_> = w.available().collect();
++            owners.sort_unstable();
++            assert_eq!(owners, (0..n).collect::<Vec<_>>());
++            w.disarm();
++            for lane in (0..n).rev() {
++                w.activate(lane);
++                assert!(w.active());
++                assert!(!w.arm());
++                assert!(w.groups.iter().all(|g| g.bits.load(Relaxed) & ARMED == 0));
++            }
++            assert_eq!(w.available().next(), None);
++            for lane in 0..n {
++                w.idle(lane);
++            }
++            assert!(w.arm());
++            w.disarm();
++            assert!(w.arm());
++        }
++    }
++
++    #[test]
++    fn activate_after_arm_before_sleep_must_notify() {
++        for lane in [0, 62, 63, 64, 126] {
++            let w = Watch::new(127);
++            std::thread::scope(|scope| {
++                let mut g = lock(&w.gate);
++                assert!(w.arm());
++                let t = scope.spawn(|| w.activate(lane));
++                let start = std::time::Instant::now();
++                while !w.active() {
++                    assert!(start.elapsed() < Duration::from_secs(5));
++                    std::thread::yield_now();
++                }
++                loop {
++                    let (guard, status) = w.signal.wait_timeout(g, Duration::from_secs(5)).unwrap();
++                    g = guard;
++                    assert!(!status.timed_out());
++                    if w.groups[lane / BITS].bits.load(Relaxed) & ARMED == 0 {
++                        break;
++                    }
++                }
++                w.disarm();
++                drop(g);
++                t.join().unwrap();
++                assert!(w.active());
++                assert!(!w.available().any(|id| id == lane));
++                w.idle(lane);
++                assert!(w.arm());
++            });
++        }
++    }
++}
+diff --git a/src/scheduler.rs b/src/scheduler.rs
+index cd87b51..28ced8b 100644
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -251,66 +251,8 @@ impl Queue {
+     }
+ }
+
+-// Indexed stack of idle owners. Only idle <-> active transitions edit it.
+-// A sender reads a hint, then rechecks idleness under the destination lock.
+-struct Idle {
+-    owners: Vec<usize>,
+-    position: Vec<usize>,
+-    armed: bool,
+-}
+-
+-impl Idle {
+-    fn all(&self) -> bool {
+-        self.owners.len() == self.position.len()
+-    }
+-}
+-
+-// The coordinator sleeps indefinitely when the entire pool is idle.
+-// Workers have no timeout at all.
+-struct Watch {
+-    idle: Mutex<Idle>,
+-    available: AtomicUsize,
+-    signal: Condvar,
+-    checks: AtomicU64,
+-}
+-
+-impl Watch {
+-    fn new(owners: usize) -> Self {
+-        Self {
+-            idle: Mutex::new(Idle {
+-                owners: (0..owners).collect(),
+-                position: (0..owners).collect(),
+-                armed: false,
+-            }),
+-            available: AtomicUsize::new(owners - 1),
+-            signal: Condvar::new(),
+-            checks: AtomicU64::new(0),
+-        }
+-    }
+-    fn activate(&self, id: usize) {
+-        let mut idle = lock(&self.idle);
+-        let i = idle.position[id];
+-        debug_assert_eq!(idle.owners[i], id);
+-        idle.owners.swap_remove(i);
+-        if let Some(&other) = idle.owners.get(i) {
+-            idle.position[other] = i;
+-        }
+-        self.available
+-            .store(idle.owners.last().copied().unwrap_or(usize::MAX), Relaxed);
+-        // Only interrupt an indefinite park. Repeated idle/active changes
+-        // within a sampling interval must not restart the timer or generate
+-        // a coordinator wake for every externally completed request.
+-        if std::mem::take(&mut idle.armed) {
+-            self.signal.notify_one();
+-        }
+-    }
+-    fn idle(&self, id: usize) {
+-        let mut idle = lock(&self.idle);
+-        idle.position[id] = idle.owners.len();
+-        idle.owners.push(id);
+-        self.available.store(id, Relaxed);
+-    }
+-}
++mod watch;
++use watch::Watch;
+
+ impl Lane {
+     #[cfg(all(feature = "tokio", tokio_unstable))]
+@@ -790,9 +732,10 @@ impl Core {
+     }
+
+     fn offer_chunk(&self, src: &mut Queue, chunk: usize) -> bool {
+-        let Some(target) = self.lanes.get(self.watch.available.load(Relaxed)) else {
++        let Some(id) = self.watch.available().next() else {
+             return false;
+         };
++        let target = &self.lanes[id];
+         let Ok(mut dst) = target.queue.try_lock() else {
+             return false;
+         };
+@@ -891,7 +834,7 @@ impl Core {
+         }
+         {
+             // Pair with the wait predicate to avoid a shutdown lost wake.
+-            let _guard = lock(&self.watch.idle);
++            let _guard = lock(&self.watch.gate);
+             self.watch.signal.notify_one();
+         }
+         #[cfg(feature = "tokio")]
+@@ -1172,16 +1115,15 @@ impl Balancer {
+ impl Core {
+     pub fn coordinate(&self) {
+         let mut balancer = Balancer::new(self.lanes.len());
+-        let mut idle = lock(&self.watch.idle);
++        let mut idle = lock(&self.watch.gate);
+         while !self.stopping.load(Acquire) {
+-            if idle.all() {
+-                idle.armed = true;
++            if self.watch.arm() {
+                 idle = self
+                     .watch
+                     .signal
+                     .wait(idle)
+                     .unwrap_or_else(|e| e.into_inner());
+-                idle.armed = false;
++                self.watch.disarm();
+                 if self.stopping.load(Acquire) {
+                     break;
+                 }
+@@ -1192,11 +1134,11 @@ impl Core {
+                 .wait_timeout(idle, self.config.interval)
+                 .unwrap_or_else(|e| e.into_inner());
+             idle = guard;
+-            if timeout.timed_out() && !idle.all() && !self.stopping.load(Acquire) {
++            if timeout.timed_out() && self.watch.active() && !self.stopping.load(Acquire) {
+                 drop(idle);
+                 self.watch.checks.fetch_add(1, Relaxed);
+                 balancer.check(self, Instant::now());
+-                idle = lock(&self.watch.idle);
++                idle = lock(&self.watch.gate);
+             }
+         }
+     }

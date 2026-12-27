@@ -1,0 +1,75 @@
+diff --git a/src/scheduler/metrics.rs b/src/scheduler/metrics.rs
+index 8a30679..c867c0e 100644
+--- a/src/scheduler/metrics.rs
++++ b/src/scheduler/metrics.rs
+@@ -18,7 +18,7 @@ pub(super) struct Worker {
+     empty: u64,
+     pub(super) since: Option<Instant>,
+     busy: Duration,
+-    pub(super) exchange: Option<super::rejoin::Exchange>,
++    pub(super) exchange: Option<Box<super::rejoin::Exchange>>,
+ }
+
+ impl Worker {
+diff --git a/src/scheduler/rejoin.rs b/src/scheduler/rejoin.rs
+index 5458634..e34c7fb 100644
+--- a/src/scheduler/rejoin.rs
++++ b/src/scheduler/rejoin.rs
+@@ -27,6 +27,7 @@ pub(super) struct Exchange {
+ impl Queue {
+     // Only an earlier cross-owner wake creates this state. A self-wake,
+     // timer or cancellation does not establish reciprocal dependence.
++    #[cold]
+     pub(super) fn response(&mut self, wake: bool, target: NonZeroU64) {
+         let worker = &mut self.workers[self.driver];
+         let Some(exchange) = worker.exchange.as_mut() else {
+@@ -45,33 +46,37 @@ impl Queue {
+     // wake to the very same task. A distinct peer, lane or transfer
+     // starts an independent sample.
+     fn repeated(&mut self, pair: Pair, delay: Duration) -> bool {
+-        let mut state = self.workers[self.driver]
+-            .exchange
+-            .take()
+-            .filter(|p| p.pair == pair)
+-            .unwrap_or(Exchange {
+-                pair,
+-                queued: Duration::ZERO,
+-                replies: 0,
+-                response: None,
+-            });
++        // Only a displaced peer on a remote lane reaches this path.
++        // Keep the extra timestamps away from steady worker counters.
++        let current = &mut self.workers[self.driver];
++        let fresh = || Exchange {
++            pair,
++            queued: Duration::ZERO,
++            replies: 0,
++            response: None,
++        };
++        let state = current.exchange.get_or_insert_with(|| Box::new(fresh()));
++        if state.pair != pair {
++            **state = fresh();
++        }
+         if let Some((turn, issued)) = state.response.take()
+             && self.stats.polls.wrapping_sub(turn) == 1
+-            && let Some(start) = self.workers[self.driver].since
++            && let Some(start) = current.since
+             && start > issued
+         {
+             state.queued = state.queued.saturating_add(start.duration_since(issued));
+             state.replies = state.replies.saturating_add(1);
+             if state.replies >= 8 && state.queued >= delay {
++                current.exchange = None;
+                 return true;
+             }
+         }
+-        self.workers[self.driver].exchange = Some(state);
+         false
+     }
+ }
+
+ impl Lane {
++    #[cold]
+     pub(super) fn rejoin(&self, core: &Arc<Core>, owner: usize, task: Job) -> Result<(), Job> {
+         let Some(worker) = context::primary_worker(core) else {
+             return Err(task);

@@ -1,0 +1,640 @@
+diff --git a/src/context.rs b/src/context.rs
+index ee0d808..0c6b15e 100644
+--- a/src/context.rs
++++ b/src/context.rs
+@@ -164,6 +164,14 @@ pub(crate) fn local_worker(core: &Arc<Core>) -> Option<usize> {
+     inspect(|c| c.physical.worker(core)).flatten()
+ }
+
++pub(crate) fn primary_worker(core: &Arc<Core>) -> Option<usize> {
++    inspect(|c| match &c.physical {
++        Physical::Worker(home, id) if Arc::ptr_eq(home, core) => Some(*id),
++        _ => None,
++    })
++    .flatten()
++}
++
+ pub(crate) fn on_worker(core: *const Core) -> bool {
+     inspect(|c| matches!(&c.physical, Physical::Worker(home, _) | Physical::Helper(home, _) if Arc::as_ptr(home) == core))
+         .unwrap_or(false)
+diff --git a/src/runtime.rs b/src/runtime.rs
+index 35554d5..41deb5c 100644
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -82,6 +82,7 @@ pub(crate) struct Config {
+     pub delay: Duration,
+     pub cooldown: Duration,
+     pub overload: usize,
++    pub peer_recovery: bool,
+     #[cfg(feature = "tokio")]
+     pub(crate) max_blocking: Option<usize>,
+ }
+@@ -121,6 +122,7 @@ pub struct Builder {
+     delay: Duration,
+     cooldown: Duration,
+     overload: usize,
++    peer_recovery: bool,
+     #[cfg(feature = "tokio")]
+     drivers: Drivers,
+     #[cfg(feature = "tokio")]
+@@ -162,6 +164,7 @@ impl Builder {
+             threads: Threads::default(),
+             inbox_interval: 16,
+             fifo_only: false,
++            peer_recovery: true,
+             budget: None,
+             workers: None,
+             multiplier: 4,
+@@ -271,6 +274,19 @@ impl Builder {
+         self
+     }
+
++    /// Allow an idle owner to regain a displaced peer after repeated
++    /// round trips. Requires at least eight reciprocal wakes, cumulative
++    /// queueing time of at least [`Self::queue_delay`] and an expired
++    /// transfer cooldown. Enabled by default on pools with multiple owners.
++    ///
++    /// Disable when a pair switches between async and synchronous replies.
++    /// A synchronous caller can still need a stall rescue on the next
++    /// request. Worker polls should avoid waiting on other tasks.
++    pub fn peer_recovery(&mut self, enabled: bool) -> &mut Self {
++        self.peer_recovery = enabled;
++        self
++    }
++
+     /// Depth permitting a split without waiting for the delay threshold.
+     pub fn overload_threshold(&mut self, depth: usize) -> &mut Self {
+         self.overload = depth;
+@@ -285,7 +301,7 @@ impl Builder {
+         self
+     }
+
+-    /// Enable the separate Tokio I/O and time driver when compiled with
++    /// Enable the Tokio I/O and time driver when compiled with
+     /// feature `tokio`. Without the feature, there are no drivers to enable.
+     pub fn enable_all(&mut self) -> &mut Self {
+         #[cfg(feature = "tokio")]
+@@ -395,6 +411,7 @@ impl Builder {
+             delay: self.delay,
+             cooldown: self.cooldown,
+             overload: self.overload,
++            peer_recovery: self.peer_recovery,
+             #[cfg(feature = "tokio")]
+             max_blocking: self.drivers.max_blocking,
+         })
+@@ -735,6 +752,7 @@ impl Handle {
+
+ /// Cumulative counters plus current queue and task gauges. A move is counted
+ /// at dequeue on a different physical worker from the enqueue placement.
++/// A displaced peer starts with its previous owner as the placement.
+ #[derive(Clone, Debug, Default)]
+ pub struct Metrics {
+     // Queue-local accumulators never hold a reference back to the scheduler.
+@@ -779,6 +797,9 @@ pub struct Metrics {
+     pub delay_moves: u64,
+     /// Items rescued from a stalled driver.
+     pub stall_moves: u64,
++    /// Subset of [`Self::delay_moves`] from reciprocal wakeups of displaced
++    /// tasks. Counted at dequeue. Already included in [`Self::moves`].
++    pub peer_moves: u64,
+ }
+
+ impl Metrics {
+diff --git a/src/scheduler/blocking.rs b/src/scheduler/blocking.rs
+index b29cf8d..f4775c2 100644
+--- a/src/scheduler/blocking.rs
++++ b/src/scheduler/blocking.rs
+@@ -1,7 +1,7 @@
+ //! Explicit blocking sections. No fallback helper participates in ordinary
+ //! balancing. A worker that enters a section keeps its current task pinned.
+
+-use super::{Core, Lane, Queue, Ready, Reason};
++use super::{Core, Lane, Queue, Ready};
+ use crate::context::{self, Scope};
+ use crate::lock;
+ use crate::runtime::Handle;
+@@ -136,11 +136,7 @@ impl Lane {
+                     q.stats.polls += 1;
+                     let slot = q.driver;
+                     q.workers[slot].polls += 1;
+-                    match ready.moved.unwrap_or(Reason::Stall) {
+-                        Reason::Stall => q.stats.stall_moves += 1,
+-                        Reason::Delay => q.stats.delay_moves += 1,
+-                        Reason::Overload => q.stats.overload_moves += 1,
+-                    }
++                    q.record_move(ready.moved);
+                     drop(q);
+                     let yielded = ready.task.run(self.id);
+                     q = lock(&self.queue);
+diff --git a/src/scheduler/burst/tests.rs b/src/scheduler/burst/tests.rs
+index 789920c..17fae62 100644
+--- a/src/scheduler/burst/tests.rs
++++ b/src/scheduler/burst/tests.rs
+@@ -16,6 +16,7 @@ fn pool(owners: usize) -> Arc<Core> {
+         delay: Duration::from_millis(1),
+         cooldown: Duration::from_millis(1),
+         overload: 32,
++        peer_recovery: true,
+         #[cfg(feature = "tokio")]
+         max_blocking: None,
+     };
+diff --git a/src/scheduler/io_batch.rs b/src/scheduler/io_batch.rs
+index d032595..03f9bc6 100644
+--- a/src/scheduler/io_batch.rs
++++ b/src/scheduler/io_batch.rs
+@@ -113,6 +113,7 @@ mod tests {
+                 delay: Duration::from_millis(1),
+                 cooldown: Duration::from_millis(1),
+                 overload: 32,
++                peer_recovery: true,
+                 max_blocking: None,
+             },
+             None,
+diff --git a/src/scheduler/metrics.rs b/src/scheduler/metrics.rs
+index aecedbf..8a30679 100644
+--- a/src/scheduler/metrics.rs
++++ b/src/scheduler/metrics.rs
+@@ -16,8 +16,9 @@ pub(super) struct Worker {
+     parks: u64,
+     wakeups: u64,
+     empty: u64,
+-    since: Option<Instant>,
++    pub(super) since: Option<Instant>,
+     busy: Duration,
++    pub(super) exchange: Option<super::rejoin::Exchange>,
+ }
+
+ impl Worker {
+diff --git a/src/scheduler/rejoin.rs b/src/scheduler/rejoin.rs
+new file mode 100644
+index 0000000..5458634
+--- /dev/null
++++ b/src/scheduler/rejoin.rs
+@@ -0,0 +1,212 @@
++//! A blocked poll can force a communicating pair apart. Before changing
++//! the receiver's next placement, look for measured waiting on replies.
++//! All observations live under the sending worker's normal lane lock.
++//! Neither queue is locked while taking a lock on the other.
++use super::{Core, Job, Lane, Queue, Ready, Reason};
++use crate::{context, task};
++use std::num::NonZeroU64;
++use std::sync::Arc;
++use std::sync::atomic::Ordering::Acquire;
++use std::time::{Duration, Instant};
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++struct Pair {
++    sender: NonZeroU64,
++    peer: NonZeroU64,
++    other: usize,
++    transfer: Instant,
++}
++
++pub(super) struct Exchange {
++    pair: Pair,
++    queued: Duration,
++    replies: u8,
++    response: Option<(u64, Instant)>,
++}
++
++impl Queue {
++    // Only an earlier cross-owner wake creates this state. A self-wake,
++    // timer or cancellation does not establish reciprocal dependence.
++    pub(super) fn response(&mut self, wake: bool, target: NonZeroU64) {
++        let worker = &mut self.workers[self.driver];
++        let Some(exchange) = worker.exchange.as_mut() else {
++            return;
++        };
++        if !wake || exchange.pair.sender != target || task::current() != Some(exchange.pair.peer) {
++            worker.exchange = None;
++        } else if worker.since.is_none() {
++            // The owner finished its previous busy interval and parked.
++            // Its next dispatch already timestamps the start of a new one.
++            exchange.response = Some((self.stats.polls, Instant::now()));
++        }
++    }
++
++    // Count only the first dequeue of a busy interval, followed by a
++    // wake to the very same task. A distinct peer, lane or transfer
++    // starts an independent sample.
++    fn repeated(&mut self, pair: Pair, delay: Duration) -> bool {
++        let mut state = self.workers[self.driver]
++            .exchange
++            .take()
++            .filter(|p| p.pair == pair)
++            .unwrap_or(Exchange {
++                pair,
++                queued: Duration::ZERO,
++                replies: 0,
++                response: None,
++            });
++        if let Some((turn, issued)) = state.response.take()
++            && self.stats.polls.wrapping_sub(turn) == 1
++            && let Some(start) = self.workers[self.driver].since
++            && start > issued
++        {
++            state.queued = state.queued.saturating_add(start.duration_since(issued));
++            state.replies = state.replies.saturating_add(1);
++            if state.replies >= 8 && state.queued >= delay {
++                return true;
++            }
++        }
++        self.workers[self.driver].exchange = Some(state);
++        false
++    }
++}
++
++impl Lane {
++    pub(super) fn rejoin(&self, core: &Arc<Core>, owner: usize, task: Job) -> Result<(), Job> {
++        let Some(worker) = context::primary_worker(core) else {
++            return Err(task);
++        };
++        let here = worker % self.stride;
++        if here == owner {
++            return Err(task);
++        }
++        let Some(sender) = task::current() else {
++            return Err(task);
++        };
++        let lane = &core.lanes[here];
++        // No waiting or probing. The sender is the only candidate.
++        let Ok(mut q) = lane.queue.try_lock() else {
++            return Err(task);
++        };
++        let Some(transfer) = q.last_move else {
++            return Err(task);
++        };
++        let slot = worker / self.stride;
++        if q.driver != slot
++            || !q.driver_polling
++            || q.closed
++            || q.depth() != 0
++            || q.needs_helper()
++            || q.helpers.as_ref().is_some_and(|h| h.polling > 0)
++            || lane.pending.load(Acquire)
++        {
++            return Err(task);
++        }
++        let pair = Pair {
++            sender,
++            peer: task.id(),
++            other: owner,
++            transfer,
++        };
++        if !q.repeated(pair, core.config.delay) || q.leased(Instant::now(), core.config.cooldown) {
++            return Err(task);
++        }
++        // Count a move only if the next dequeue actually changes lanes.
++        // Do not extend the general cooldown. A sender that starts blocking
++        // right after this wake may need immediate help from the old lane.
++        q.push(
++            Ready {
++                task,
++                epoch: 0,
++                placed: owner as u32,
++                moved: Some(Reason::Peer),
++                isolated_root: false,
++            },
++            true,
++        );
++        q.workers[slot].scheduled += 1;
++        lane.start(&mut q);
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn lane() -> Queue {
++        Queue {
++            workers: vec![Default::default(), Default::default()].into_boxed_slice(),
++            ..Queue::default()
++        }
++    }
++
++    fn pair() -> Pair {
++        Pair {
++            sender: NonZeroU64::new(101).unwrap(),
++            peer: NonZeroU64::new(202).unwrap(),
++            other: 2,
++            transfer: Instant::now(),
++        }
++    }
++
++    fn observe(q: &mut Queue, p: Pair, us: u64, intervening: bool) -> bool {
++        let slot = q.driver;
++        let worker = &mut q.workers[slot];
++        let issued = Instant::now();
++        worker.exchange.as_mut().unwrap().response = Some((q.stats.polls, issued));
++        worker.since = Some(issued + Duration::from_micros(us));
++        q.stats.polls += 1 + u64::from(intervening);
++        q.repeated(p, Duration::from_micros(500))
++    }
++
++    #[test]
++    fn both_sample_count_and_sum_must_clear_thresholds() {
++        let p = pair();
++        let mut q = lane();
++        for us in [25, 500] {
++            assert!(!q.repeated(p, Duration::ZERO));
++            for _ in 0..7 {
++                assert!(!observe(&mut q, p, us, false));
++            }
++            for _ in 0..16 {
++                assert!(!observe(&mut q, p, 500, true));
++            }
++            assert!(observe(&mut q, p, 325, false));
++            assert!(q.workers[0].exchange.is_none());
++        }
++    }
++
++    #[test]
++    fn do_not_pool_observations_between_different_conversations() {
++        let p = pair();
++        for replacement in [
++            Pair {
++                sender: p.peer,
++                ..p
++            },
++            Pair {
++                peer: p.sender,
++                ..p
++            },
++            Pair {
++                other: p.other + 1,
++                ..p
++            },
++            Pair {
++                transfer: p.transfer + Duration::from_secs(1),
++                ..p
++            },
++        ] {
++            let mut q = lane();
++            assert!(!q.repeated(p, Duration::ZERO));
++            for _ in 0..7 {
++                assert!(!observe(&mut q, p, 200, false));
++            }
++            assert!(!observe(&mut q, replacement, 500, false));
++            assert_eq!(q.workers[0].exchange.as_ref().unwrap().replies, 0);
++            q.driver = 1;
++            assert!(!q.repeated(p, Duration::ZERO));
++        }
++    }
++}
+diff --git a/src/scheduler.rs b/src/scheduler.rs
+index cd87b51..0aa4746 100644
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -4,6 +4,7 @@ pub(crate) mod current_thread;
+ #[cfg(feature = "tokio")]
+ mod io_batch;
+ mod metrics;
++mod rejoin;
+ #[cfg(feature = "tokio")]
+ pub(crate) use io_batch::IoGate;
+
+@@ -98,6 +99,7 @@ impl Registry {
+ enum Reason {
+     Overload,
+     Delay,
++    Peer,
+     Stall,
+ }
+
+@@ -170,6 +172,18 @@ struct Queue {
+ }
+
+ impl Queue {
++    fn record_move(&mut self, reason: Option<Reason>) {
++        match reason.unwrap_or(Reason::Stall) {
++            Reason::Peer => {
++                self.stats.delay_moves += 1;
++                self.stats.peer_moves += 1;
++            }
++            Reason::Overload => self.stats.overload_moves += 1,
++            Reason::Delay => self.stats.delay_moves += 1,
++            Reason::Stall => self.stats.stall_moves += 1,
++        }
++    }
++
+     fn reserve(&self) -> Option<usize> {
+         self.superseded
+             .iter()
+@@ -451,7 +465,7 @@ impl Lane {
+         self.stride > 1 || self.signals.len() > 1
+     }
+
+-    fn push(&self, task: Job) {
++    fn push(&self, task: Job, wake: bool) {
+         let mut q = lock(&self.queue);
+         if q.closed {
+             // Only an idle -> notified transition gets here. Idle tasks
+@@ -460,6 +474,9 @@ impl Lane {
+             // through an arbitrarily deep chain of join waiters.
+             return;
+         }
++        if !q.active && q.workers[q.driver].exchange.is_some() {
++            q.response(wake, task.id());
++        }
+         let placed = self.id + self.stride * q.driver;
+         if crate::context::on_worker(self.core.as_ptr()) {
+             let driver = q.driver;
+@@ -489,11 +506,21 @@ impl Lane {
+         }
+     }
+
+-    pub fn enqueue(&self, owner: usize, task: Job) {
++    // The successful idle-to-notified transition owns one queue entry.
++    // A failed relocation must forward exactly that entry to its prior
++    // owner. The task's registry never changes lanes.
++    pub fn enqueue(&self, owner: usize, task: Job, wake: bool) {
+         if owner == self.id {
+-            self.push(task);
++            self.push(task, wake);
+         } else if let Some(core) = self.core.upgrade() {
+-            core.lanes[owner].push(task);
++            let fallback = if wake && core.config.peer_recovery {
++                self.rejoin(&core, owner, task)
++            } else {
++                Err(task)
++            };
++            if let Err(task) = fallback {
++                core.lanes[owner].push(task, wake);
++            }
+         }
+     }
+
+@@ -582,11 +609,7 @@ impl Lane {
+                     q.stats.polls += 1;
+                     q.workers[slot].dispatch();
+                     if ready.placed as usize != worker {
+-                        match ready.moved.unwrap_or(Reason::Stall) {
+-                            Reason::Overload => q.stats.overload_moves += 1,
+-                            Reason::Delay => q.stats.delay_moves += 1,
+-                            Reason::Stall => q.stats.stall_moves += 1,
+-                        }
++                        q.record_move(ready.moved);
+                     } else if ready.isolated_root && ready.moved.is_none() && q.depth() == 0 {
+                         q.burst.external_turn = Some(q.stats.polls);
+                     }
+@@ -881,6 +904,7 @@ impl Core {
+             m.overload_moves += q.stats.overload_moves;
+             m.delay_moves += q.stats.delay_moves;
+             m.stall_moves += q.stats.stall_moves;
++            m.peer_moves += q.stats.peer_moves;
+         }
+         m
+     }
+diff --git a/src/task/identity.rs b/src/task/identity.rs
+index 3a3faea..203728f 100644
+--- a/src/task/identity.rs
++++ b/src/task/identity.rs
+@@ -71,8 +71,7 @@ pub(super) fn enter(id: NonZeroU64) -> Running {
+     replace(Some(id))
+ }
+
+-#[cfg(feature = "tokio")]
+-pub(super) fn current() -> Option<NonZeroU64> {
++pub(crate) fn current() -> Option<NonZeroU64> {
+     RUNNING.get()
+ }
+
+diff --git a/src/task.rs b/src/task.rs
+index c3bb554..4f4e8f4 100644
+--- a/src/task.rs
++++ b/src/task.rs
+@@ -1,6 +1,7 @@
+ //! Spawning, joining, cancellation, and cooperative yielding.
+
+ mod identity;
++pub(crate) use identity::current;
+ pub use identity::{Id, id, try_id};
+ pub mod join_set;
+ pub use join_set::JoinSet;
+@@ -610,7 +611,7 @@ where
+         let old = self.state.fetch_or(NOTIFIED | flags, AcqRel);
+         if old & (DONE | NOTIFIED | RUNNING) == 0 {
+             let owner = self.owner.load(Relaxed);
+-            self.home.enqueue(owner, self.clone());
++            self.home.enqueue(owner, self.clone(), flags == 0);
+         }
+     }
+
+diff --git a/tests/reunion.rs b/tests/reunion.rs
+new file mode 100644
+index 0000000..29de674
+--- /dev/null
++++ b/tests/reunion.rs
+@@ -0,0 +1,110 @@
++//! Push both members of a conversation away from their common home.
++//! Progress must survive a subsequent switch to synchronous replies.
++use std::sync::mpsc;
++use std::thread;
++use std::time::Duration;
++use unslow::{Builder, spawn, worker_id};
++
++const LIMIT: Duration = Duration::from_secs(5);
++const MESSAGES: usize = 128;
++
++fn double_transfer(enabled: bool) {
++    let runtime = Builder::new_multi_thread()
++        .worker_threads(3)
++        .peer_recovery(enabled)
++        .queue_delay(Duration::from_nanos(1))
++        .cooldown(Duration::from_micros(50))
++        .check_interval(Duration::from_micros(150))
++        .stall_threshold(Duration::from_millis(3))
++        .build()
++        .unwrap();
++    let (done, finished) = mpsc::channel();
++    let (release, hold) = mpsc::channel();
++    let parent = runtime.spawn(async move {
++        let home = worker_id().unwrap();
++        let (first, moved) = mpsc::channel();
++        let (both, ready) = mpsc::channel();
++        let (start, gate) = mpsc::channel();
++        let (last, finish) = mpsc::channel();
++        let (tx, mut requests) = tokio::sync::mpsc::channel(1);
++        let (answers, mut rx) = tokio::sync::mpsc::channel(1);
++        let a = spawn(async move {
++            let here = worker_id().unwrap();
++            first.send(here).unwrap();
++            gate.recv_timeout(LIMIT).unwrap();
++            let mut together = None;
++            for i in 0..MESSAGES {
++                // Give each participant time to suspend. The test still
++                // requires a matching wake from the other task.
++                thread::sleep(Duration::from_micros(50));
++                tx.send(i).await.unwrap();
++                let (seq, worker) = rx.recv().await.unwrap();
++                assert_eq!(seq, i);
++                if Some(worker) == worker_id() {
++                    together.get_or_insert(i);
++                }
++            }
++            let before = worker_id().unwrap();
++            tx.try_send(MESSAGES).unwrap();
++            let after = finish
++                .recv_timeout(LIMIT)
++                .expect("rescue after asynchronous phase");
++            assert_ne!(before, after);
++            together
++        });
++        // Both tasks are born on this lane. While the parent is stuck
++        // the first is rescued to one worker and holds it until the next
++        // task starts on the only remaining worker.
++        let sender = moved.recv_timeout(LIMIT).unwrap();
++        assert_ne!(sender, home);
++        let b = spawn(async move {
++            both.send(worker_id().unwrap()).unwrap();
++            for i in 0..MESSAGES {
++                assert_eq!(requests.recv().await.unwrap(), i);
++                thread::sleep(Duration::from_micros(50));
++                answers.send((i, worker_id().unwrap())).await.unwrap();
++            }
++            assert_eq!(requests.recv().await, Some(MESSAGES));
++            last.send(worker_id().unwrap()).unwrap();
++        });
++        let peer = ready.recv_timeout(LIMIT).unwrap();
++        assert_ne!(peer, sender);
++        assert_ne!(peer, home);
++        start.send(()).unwrap();
++        // Hold the home until both peers have completed the switch.
++        done.send((a, b)).unwrap();
++        hold.recv_timeout(LIMIT).unwrap();
++    });
++    let (sender, peer) = finished
++        .recv_timeout(2 * LIMIT)
++        .expect("two stall transfers");
++    let together = unslow::block_on(sender).unwrap();
++    unslow::block_on(peer).unwrap();
++    release.send(()).unwrap();
++    unslow::block_on(parent).unwrap();
++    let metrics = runtime.metrics();
++    assert_eq!(metrics.spawns, 3);
++    assert_eq!(metrics.live, 0);
++    assert_eq!(
++        metrics.moves(),
++        metrics.delay_moves + metrics.stall_moves + metrics.overload_moves
++    );
++    assert_eq!(metrics.peer_moves, u64::from(enabled), "{metrics:?}");
++    assert_eq!(together.is_some(), enabled);
++    if let Some(first) = together {
++        assert!(first >= 8, "not enough observed replies");
++    }
++    // The deliberate blocking in the final exchange requires one more
++    // rescue only after the pair has actually reunited.
++    assert!(metrics.stall_moves >= 2 + u64::from(enabled), "{metrics:?}");
++}
++
++#[test]
++fn two_displaced_tasks_can_reunite_and_then_recover_from_a_block() {
++    double_transfer(true);
++}
++
++#[test]
++fn disabling_recovery_keeps_both_assigned_lanes() {
++    double_transfer(false);
++}

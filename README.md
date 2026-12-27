@@ -16,6 +16,13 @@ Unslow reduced CPU and elapsed time by at least 5% across all six pairs
 in 34 of 128 settings. There were confirmed regressions in 35 settings,
 including two of those 34. See the [full results](compat/tokio/TABLES.md).
 
+Two later changes target specific costs. [External submission](experiments/admission/README.md)
+reduced CPU by 88% for large waves of short requests on a Linux guest.
+Some smaller, expensive waves used more CPU. [Peer recovery](experiments/peers/RECOVERY.md)
+reduced eight-pair runs exceeding 500 ms from 15 of 60 to zero in an
+unchanged application. A sender switching to synchronous replies still
+needed a stall rescue.
+
 For a single cooperative I/O worker, [driving the reactor on the
 caller](experiments/caller/README.md) reduced CPU and tail latency in
 the loopback echo test. A [synchronous-root variant](compat/tokio/DRIVER.md)

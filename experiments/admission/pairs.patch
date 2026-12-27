@@ -1,0 +1,133 @@
+diff --git a/src/context.rs b/src/context.rs
+index ee0d808..57ffc20 100644
+--- a/src/context.rs
++++ b/src/context.rs
+@@ -225,6 +225,9 @@ pub(crate) enum Scope {
+ }
+
+ pub(crate) fn guard(handle: &Handle, scope: Scope) -> EnterGuard<'_> {
++    if matches!(scope, Scope::BlockOn | Scope::Synchronous) {
++        Core::end_external_burst();
++    }
+     #[cfg(feature = "tokio")]
+     let driver = handle.core.driver.as_ref().map(|h| h.enter());
+     EnterGuard {
+@@ -369,7 +372,7 @@ pub(crate) fn root_owner(core: &Core, next: impl Fn() -> usize) -> usize {
+         admission.set(a);
+         a.owner
+     })
+-    .unwrap_or_else(next)
++    .unwrap_or_else(|| core.external_owner(next))
+ }
+
+ // Avoid a contended reference-count operation on every nested spawn.
+diff --git a/src/scheduler/external.rs b/src/scheduler/external.rs
+new file mode 100644
+index 0000000..e4c2998
+--- /dev/null
++++ b/src/scheduler/external.rs
+@@ -0,0 +1,92 @@
++//! Bound how many consecutive external jobs can be grouped together.
++//! These hints never retain a runtime, a job, or an unpublished request.
++use super::Core;
++use crate::runtime::Id;
++use std::cell::Cell;
++use std::sync::atomic::Ordering::Acquire;
++use std::time::Instant;
++
++#[derive(Clone, Copy)]
++struct Burst {
++    pool: Id,
++    owner: usize,
++    issued: usize,
++    sampled: Instant,
++    history: u32,
++    cap: u8,
++    grouped: u8,
++}
++
++thread_local! {
++    static LAST: Cell<Option<Burst>> = const { Cell::new(None) };
++}
++
++fn cap(issued: usize, owners: usize, threshold: usize) -> u8 {
++    // Start with pairs after observing eight uncollected submissions.
++    // Add one request per four issued per owner, up to the configured
++    // threshold or 32. This bounds the granularity of a trailing group.
++    ((issued / 4 / owners).clamp(1, threshold.min(32) - 1) + 1) as u8
++}
++
++impl Core {
++    pub(crate) fn end_external_burst() {
++        LAST.set(None);
++    }
++
++    pub(crate) fn external_owner(&self, next: impl Fn() -> usize) -> usize {
++        if self.lanes.len() == 1 {
++            return next();
++        }
++        let Some(mut last) = LAST.get().filter(|s| s.pool == self.id) else {
++            let owner = next();
++            LAST.set(Some(Burst {
++                pool: self.id,
++                owner,
++                issued: 1,
++                sampled: Instant::now(),
++                history: 0,
++                cap: 2,
++                grouped: 1,
++            }));
++            return owner;
++        };
++        if last.issued.is_multiple_of(16) {
++            let now = Instant::now();
++            if now.duration_since(last.sampled) >= self.config.delay {
++                last.issued = 0;
++                last.history = 0;
++            }
++            last.sampled = now;
++            last.cap = cap(last.issued, self.lanes.len(), self.config.overload);
++        }
++        let waiting = self.lanes[last.owner].pending.load(Acquire);
++        last.history = (last.history << 1) | u32::from(waiting);
++        if waiting && last.grouped < last.cap && last.history.count_ones() >= 8 {
++            last.grouped += 1;
++        } else {
++            last.owner = next();
++            last.grouped = 1;
++        }
++        last.issued = last.issued.wrapping_add(1);
++        LAST.set(Some(last));
++        last.owner
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::cap;
++
++    #[test]
++    fn groups_grow_only_with_prior_request_count() {
++        assert_eq!(cap(0, 4, 32), 2);
++        assert_eq!(cap(31, 4, 32), 2);
++        assert_eq!(cap(32, 4, 32), 3);
++        assert_eq!(cap(128, 8, 32), 5);
++        assert_eq!(cap(127, 4, 32), 8);
++        assert_eq!(cap(128, 4, 32), 9);
++        assert_eq!(cap(31 * 4 * 4, 4, 32), 32);
++        assert_eq!(cap(usize::MAX, 4, 2), 2);
++        assert_eq!(cap(1024, 8, usize::MAX), 32);
++    }
++}
+diff --git a/src/scheduler.rs b/src/scheduler.rs
+index cd87b51..d9b33b1 100644
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -1,6 +1,7 @@
+ mod blocking;
+ mod burst;
+ pub(crate) mod current_thread;
++mod external;
+ #[cfg(feature = "tokio")]
+ mod io_batch;
+ mod metrics;

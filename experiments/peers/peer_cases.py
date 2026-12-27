@@ -28,7 +28,7 @@ RUNS = {"handover": ("base", "parks", "replies"), "lanes": ("base", "replies"),
         "steady": ("base", "linked")}
 
 
-def plan(suite):
+def plan(suite, arms=None):
     if suite == "handover":
         cells, count = [("lanes", n) for n in (1, 2, 4, 8, 12)], 6
     elif suite in ("lanes", "linked"):
@@ -36,7 +36,7 @@ def plan(suite):
     else:
         cells = [(case, n) for n in (1, 4, 12) for case in WORK if case != "lanes"]
         count = 6
-    orders = list(permutations(RUNS[suite]))
+    orders = list(permutations(arms if arms is not None else RUNS[suite]))
     rand = random.Random(261229)
     draw = {k: rand.sample(orders, len(orders)) * (count // len(orders)) for k in cells}
     for i in range(count):
@@ -45,16 +45,22 @@ def plan(suite):
                 yield i, pos, key, case, n
 
 
-def collect(path, suite, folder, source):
+def collect(path, suite, folder, source, arms=None):
+    if arms is None:
+        arms = RUNS[suite]
+    collect_plan(path, folder, source, arms, plan(suite, arms))
+
+
+def collect_plan(path, folder, source, arms, jobs):
     require(sys.platform == "linux", "collect on Linux")
     require(not any(key.startswith("PROBE_") for key in os.environ), "probe override")
     list(sources(source.resolve()))
     sys.path.insert(0, str(source / "benches/scheduler"))
-    programs = {key: folder.resolve() / f"{key}-probe" for key in RUNS[suite]}
+    programs = {key: folder.resolve() / f"{key}-probe" for key in arms}
     ids = {k: sha(p) for k, p in programs.items()}
     require(len(set(ids.values())) == len(ids), "duplicate program")
     with path.open("x") as out:
-        for rep, pos, key, case, n in plan(suite):
+        for rep, pos, key, case, n in jobs:
             b = ("owner", "probe")
             result, = run_one("probes", {b: programs[key]}, {b: ids[key]},
                               (rep, n, case, *b, pos), 1, False)
@@ -62,15 +68,19 @@ def collect(path, suite, folder, source):
             print(json.dumps(result, separators=(",", ":")), file=out, flush=True)
 
 
-def verify(suite, rows):
+def verify(suite, rows, arms=None):
+    return verify_plan(plan(suite, arms), rows, WORK)
+
+
+def verify_plan(jobs, rows, work):
     entries = defaultdict(dict)
     hashes = {}
-    for job, r in zip(plan(suite), rows, strict=True):
+    for job, r in zip(jobs, rows, strict=True):
         i, pos, key, case, n = job
         require((r["rep"], r["position"], r["variant"], r["case"], r["n"]) == job, "order")
         code = r["binary_sha256"]
         require(SHA.fullmatch(code) and hashes.setdefault(key, code) == code, "binary")
-        rounds, ops = WORK[case]
+        rounds, ops = work[case]
         require((r["rounds"], r["ops"], r["samples"], r["secondary"]) == (rounds, ops, ops, 0),
                 "wrong work")
         require((r["source"], r["flavor"], r["event_interval"], r["no_lifo"]) ==
