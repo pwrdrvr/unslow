@@ -22,6 +22,7 @@ ATTRS = {
     "1": '#[tokio::main(flavor = "current_thread")]',
 }
 VARIANTS = ("T", "T3", "T1", "U", "U3", "U1")
+WIDE_ATTRS = {"": ENTRY, "32": "#[tokio::main(worker_threads = 32)]"}
 
 
 def sha(path):
@@ -80,7 +81,7 @@ def cargo(*args):
     )
 
 
-def build(crate, bootstrap):
+def build(crate, bootstrap, *, wide=False):
     original = stage(crate)
     main = ROOT / "src/main.rs"
     text = main.read_text()
@@ -103,7 +104,7 @@ def build(crate, bootstrap):
         saved = OUT / (tag + ".lock")
         shutil.copyfile(ROOT / "Cargo.lock", saved)
         require(graph(OUT / "tokio.lock") == graph(saved), "different dependency closures")
-        for suffix, entry in ATTRS.items():
+        for suffix, entry in (WIDE_ATTRS if wide else ATTRS).items():
             name = host + suffix
             main.write_text(text.replace(ENTRY, entry))
             # Separate binary, same attribute and direct dependency. No extra code
@@ -125,12 +126,15 @@ def build(crate, bootstrap):
             executable = OUT / ("oha-" + name)
             shutil.copy2(OUT / "build/release/oha", executable)
             mask = "4" if suffix == "1" else "4,5,6"
+            if wide:
+                mask = ",".join(str(i) for i in range(32))
             info = subprocess.check_output(
                 ["taskset", "-c", mask, OUT / "build/release/identity"],
                 env={**os.environ, "TOKIO_WORKER_THREADS": str(len(mask.split(",")))},
                 text=True,
             ).split()
-            workers = 1 if suffix == "1" else (12 if name == "U" else 3)
+            n = len(mask.split(","))
+            workers = 4 * n if name == "U" else n
             require(
                 info[0].split("::")[0] == ("unslow" if owner else "tokio")
                 and info[1:] == [str(workers), str(owner).lower()],
@@ -151,8 +155,9 @@ def build(crate, bootstrap):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("crate", type=Path)
+    p.add_argument("--wide", action="store_true", help="default and explicit 32-worker controls")
     p.add_argument(
         "--bootstrap", action="store_true", help="record lockfiles when preparing the experiment"
     )
     args = p.parse_args()
-    build(args.crate, args.bootstrap)
+    build(args.crate, args.bootstrap, wide=args.wide)

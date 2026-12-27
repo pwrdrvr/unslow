@@ -124,7 +124,9 @@ def counts(rows):
             timed_median=median(cold),
             timed_opens=sum(cold),
             no_new_opens=cold.count(0),
-            clean=sum(a == 20 and b == 0 for a, b in zip(warm, cold, strict=True)),
+            clean=sum(
+                a == row["lanes"] and b == 0 for row, a, b in zip(block, warm, cold, strict=True)
+            ),
         )
 
 
