@@ -46,6 +46,36 @@ def task_count(jobs, width, size):
     return 1 + full * math.ceil(width / group) + math.ceil(tail / group)
 
 
+def validate_process(row, jobs, width, grain, engine, *, host_ticks=True):
+    """Check the common process window for the grain and short-group studies."""
+    wall, user, kernel = (int(row[k]) for k in ("wall_ns", "user_us", "sys_us"))
+    cpu = 1000 * (user + kernel)
+    bench.require(wall > 0 and min(user, kernel) >= 0 and cpu > 0, "invalid clocks")
+    for name, value in (("cpu_ns_job", cpu / jobs), ("jobs_sec", jobs * 1e9 / wall),
+                        ("cores", cpu / wall)):
+        bench.require(math.isclose(float(row[name]), value, abs_tol=.00051), name)
+    tails = [int(row[k]) for k in ("p50_ns", "p95_ns", "p99_ns", "p999_ns", "max_ns")]
+    bench.require(sorted(tails) == tails and 0 < tails[0] <= tails[-1] <= wall, "invalid tail")
+    vol, inv = int(row["voluntary"]), int(row["involuntary"])
+    bench.require(min(vol, inv) >= 0 and vol + inv == int(row["switches"]), "switch count")
+    if host_ticks:
+        ticks, stolen = int(row["host_ticks"]), int(row["steal_ticks"])
+        bench.require(ticks > 0 and 0 <= stolen <= ticks, "host ticks")
+    for key in ("cross_edges", "resume_changes"):
+        bench.require(0 <= int(row[key]) <= jobs, key)
+    fields = ("spawns", "polls", "moves", "overload_moves", "delay_moves", "stall_moves",
+              "parks", "checks", "batches", "handoffs")
+    if engine == "tokio":
+        bench.require(not any(row[k] for k in fields), "unexpected control counters")
+    else:
+        spawns = task_count(jobs, width, grain)
+        bench.require(min(int(row[k]) for k in fields) >= 0, "negative counter")
+        bench.require(int(row["spawns"]) == spawns, "task count")
+        moves = sum(int(row[k]) for k in fields if k.endswith("_moves"))
+        bench.require(moves == int(row["moves"]), "move count")
+        bench.require(int(row["polls"]) >= max(spawns, moves), "poll count")
+
+
 @dataclass(frozen=True)
 class Launch:
     block: int
@@ -85,31 +115,7 @@ class Launch:
         for key, value in expected.items():
             bench.require(str(row[key]) == str(value), f"incorrect {key} at {self}")
         bench.require(("arm" in row) == bool(self.arm), "unexpected arm")
-        wall, user, kernel = (int(row[k]) for k in ("wall_ns", "user_us", "sys_us"))
-        cpu = 1000 * (user + kernel)
-        bench.require(wall > 0 and min(user, kernel) >= 0 and cpu > 0, "invalid clocks")
-        for name, value in (("cpu_ns_job", cpu / jobs), ("jobs_sec", jobs * 1e9 / wall),
-                            ("cores", cpu / wall)):
-            bench.require(math.isclose(float(row[name]), value, abs_tol=.00051), name)
-        tails = [int(row[k]) for k in ("p50_ns", "p95_ns", "p99_ns", "p999_ns", "max_ns")]
-        bench.require(sorted(tails) == tails and 0 < tails[0] <= tails[-1] <= wall, "invalid tail")
-        vol, inv = int(row["voluntary"]), int(row["involuntary"])
-        bench.require(min(vol, inv) >= 0 and vol + inv == int(row["switches"]), "switch count")
-        ticks, stolen = int(row["host_ticks"]), int(row["steal_ticks"])
-        bench.require(ticks > 0 and 0 <= stolen <= ticks, "host ticks")
-        for key in ("cross_edges", "resume_changes"):
-            bench.require(0 <= int(row[key]) <= jobs, key)
-        fields = ("spawns", "polls", "moves", "overload_moves", "delay_moves", "stall_moves",
-                  "parks", "checks", "batches", "handoffs")
-        if self.engine == "tokio":
-            bench.require(not any(row[k] for k in fields), "unexpected control counters")
-        else:
-            spawns = task_count(jobs, self.width, self.grain)
-            bench.require(min(int(row[k]) for k in fields) >= 0, "negative counter")
-            bench.require(int(row["spawns"]) == spawns, "task count")
-            moves = sum(int(row[k]) for k in fields if k.endswith("_moves"))
-            bench.require(moves == int(row["moves"]), "move count")
-            bench.require(int(row["polls"]) >= max(spawns, moves), "poll count")
+        validate_process(row, jobs, self.width, self.grain, self.engine)
 
     def run(self, binaries):
         jobs, _, rounds, _ = PROFILES[self.profile]

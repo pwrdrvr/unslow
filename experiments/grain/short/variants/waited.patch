@@ -1,0 +1,142 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -829,7 +829,7 @@
+         let depth = q.depth();
+         if self.config.owners > 1
+             && worker == placed
+-            && (depth == 1 || depth >= self.config.overload)
++            && (depth == 1 || depth == 8 || depth >= self.config.overload)
+         {
+             self.admission(&mut q, depth);
+         }
+--- a/src/scheduler/burst.rs
++++ b/src/scheduler/burst.rs
+@@ -26,6 +26,7 @@
+ }
+
+ struct Sample {
++    narrow: bool,
+     start: Instant,
+     width: usize,
+ }
+@@ -95,13 +96,14 @@
+             && self
+                 .sample
+                 .as_ref()
+-                .is_some_and(|s| now.saturating_duration_since(s.start) >= COSTLY)
++                .is_some_and(|s| !s.narrow && now.saturating_duration_since(s.start) >= COSTLY)
+     }
+ }
+
+ #[derive(Clone, Copy)]
+ enum Distribution {
+     Pairs(usize),
++    Short(usize),
+     Blocks,
+ }
+
+@@ -120,7 +122,8 @@
+             q.burst.before = q.stats.nested_spawns.wrapping_sub(1);
+             return;
+         }
+-        if depth == self.config.overload.max(16)
++        if (depth == self.config.overload.max(16)
++            || (depth == 8 && self.config.overload <= 4 * depth))
+             && depth <= self.group_limit()
+             && q.burst.producer == turn
+             && q.stats.nested_spawns.wrapping_sub(q.burst.before) == depth as u64
+@@ -170,7 +173,11 @@
+     #[cold]
+     pub(super) fn after_poll(&self, src: &mut Queue, owner: usize) {
+         if let Some(sample) = src.burst.sample.take() {
+-            self.finish_sample(src, owner, sample, Instant::now());
++            if sample.narrow {
++                self.finish_short(src, owner, sample, Instant::now());
++            } else {
++                self.finish_sample(src, owner, sample, Instant::now());
++            }
+             return;
+         }
+         let turn = src.stats.polls;
+@@ -180,7 +187,8 @@
+             0
+         };
+         let width = src.depth() + sent;
+-        if width < self.config.overload.max(16)
++        let narrow = width < self.config.overload.max(16);
++        if width < 8
+             || (sent == 0 && width >= self.group_limit() + BLOCK)
+             || src.stats.nested_spawns.wrapping_sub(src.burst.before) != width as u64
+             || src.burst.producer != turn
+@@ -193,6 +201,27 @@
+         src.burst.generation = turn;
+         src.burst.remaining = if sent == 0 { src.fifo.len() } else { 0 };
+         src.burst.shared = sent != 0;
++        if narrow {
++            let now = Instant::now();
++            if src.burst.previous.as_ref().is_some_and(|p| {
++                p.width == width
++                    && p.service == Service::Costly
++                    && now.saturating_duration_since(p.at) < HISTORY
++            }) {
++                self.distribute(src, Distribution::Short(owner), now);
++            }
++            if src.burst.shared {
++                return;
++            }
++            src.burst.previous = None;
++            src.burst.sample = Some(Sample {
++                start: now,
++                width,
++                narrow: true,
++            });
++            src.burst.check_turn = turn.wrapping_add(width as u64 - 1);
++            return;
++        }
+         if let Some(previous) = src.burst.previous.take()
+             && sent == 0
+             && previous.width == width
+@@ -202,12 +231,26 @@
+             self.share(src, owner, Instant::now());
+         }
+         src.burst.sample = Some(Sample {
++            narrow: false,
+             start: Instant::now(),
+             width,
+         });
+         src.burst.check_turn = turn.wrapping_add(2);
+     }
+
++    fn finish_short(&self, src: &mut Queue, _owner: usize, sample: Sample, now: Instant) {
++        if src.burst.remaining == 1
++            && src.depth() == 1
++            && now.saturating_duration_since(sample.start) >= self.config.delay.max(COSTLY)
++        {
++            src.burst.previous = Some(Previous {
++                at: now,
++                width: sample.width,
++                service: Service::Costly,
++            });
++        }
++    }
++
+     fn finish_sample(&self, src: &mut Queue, owner: usize, sample: Sample, now: Instant) {
+         let elapsed = now.saturating_duration_since(sample.start);
+         let service = if elapsed >= COSTLY {
+@@ -276,6 +319,7 @@
+                     .min(limit);
+                 (src.stats.polls, (src.depth() - BLOCK) / size, size)
+             }
++            Distribution::Short(_) => (src.burst.generation, src.burst.remaining / PAIR, PAIR),
+             Distribution::Pairs(_) => (
+                 src.burst.generation,
+                 (src.burst.remaining / 3).saturating_sub(1),
+@@ -311,7 +355,7 @@
+                 continue;
+             }
+             match kind {
+-                Distribution::Pairs(owner) => {
++                Distribution::Pairs(owner) | Distribution::Short(owner) => {
+                     src.burst.shared = true;
+                     src.dispatch_pair(&mut dst, owner, now);
+                     target.start(&mut dst);

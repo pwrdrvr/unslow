@@ -11,6 +11,11 @@ of useful work and the order in which results were delivered stayed fixed.
 Stock Tokio also benefited on tiny items, without that large expensive-work
 penalty. Neither the original library nor its default settings change here.
 
+Can the scheduler infer that there is still expensive work after seeing
+a few slow tasks? A [follow-up with 12 policies](short/README.md) measures
+that decision. A rule that cut elapsed time 68% on alternating tasks also
+moved cheap work when all the expensive tasks ran first.
+
 ## The application change
 
 The [original caller](../../examples/shared/work.rs) submits every item in a

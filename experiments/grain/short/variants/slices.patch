@@ -1,0 +1,67 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -1150,7 +1150,12 @@
+                 let Some((destination, reserve_turn)) = destination else {
+                     break;
+                 };
+-                Self::transfer(core, request, destination, reserve_turn, now);
++                let extra = if self.requests.len() == 1 {
++                    self.idle.as_slice()
++                } else {
++                    &[]
++                };
++                Self::transfer(core, request, destination, reserve_turn, now, extra);
+             }
+         }
+     }
+@@ -1161,6 +1166,7 @@
+         destination: usize,
+         reserve_turn: Option<u64>,
+         now: Instant,
++        extra: &[usize],
+     ) {
+         let config = &core.config;
+         let target = &core.lanes[destination];
+@@ -1212,7 +1218,42 @@
+             dst.handoff(slot);
+             target.signals[slot].notify_one();
+         }
++        // Only divide the confirmed old prefix, and only for an uncontested request.
++        // IDs came from this scan. Recheck their state under their own locks.
++        if reason == Reason::Delay && src.depth() < 32 && !extra.is_empty() {
++            let old = src
++                .fifo
++                .iter()
++                .take_while(|r| r.moved.is_none() && src.epoch.wrapping_sub(r.epoch) >= 2)
++                .count();
++            // For fewer than two coarse offers retain the existing split.
++            if old >= count && count >= 4 {
++                let participants = (count / 2).min(extra.len() + 1).min(7);
++                let chunk = count / participants;
++                let mut primary = count;
++                for &id in extra.iter().rev().take(participants - 1) {
++                    if primary < chunk + 2 {
++                        break;
++                    }
++                    let other = &core.lanes[id];
++                    let Ok(mut spare) = other.queue.try_lock() else {
++                        continue;
++                    };
++                    if spare.closed
++                        || spare.active
++                        || spare.leased(now, config.cooldown)
++                        || other.pending.load(Acquire)
++                    {
++                        continue;
++                    }
++                    Self::send(&mut src, other, &mut spare, reason, chunk, now);
++                    primary -= chunk;
++                }
++                Self::send(&mut src, target, &mut dst, reason, primary, now);
++                return;
++            }
++        }
+         Self::send(&mut src, target, &mut dst, reason, count, now);
+     }
+
+     fn send(

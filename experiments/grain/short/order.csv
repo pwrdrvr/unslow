@@ -1,0 +1,43 @@
+arm,program,width,waves,events,full_waves,sequences
+base,stampgroup,120,35,872,34,112/8 0/8 R = 34
+base,stampgroup,128,32,860,32,120/8 0/8 R = 32
+base,stampgroup,129,32,916,31,128/1 0/8 R = 31
+base,stampgroup,130,32,900,31,128/2 0/8 R = 31
+base,stampgroup,132,32,886,31,128/4 0/8 R = 31
+base,stampgroup,135,31,859,30,128/7 0/8 R = 30
+base,stampgroup,136,31,852,30,128/8 0/8 R = 30
+base,stampmix,120,69,1944,68,112/8 0/8 R = 68
+base,stampmix,128,64,1950,64,120/8 0/8 R = 64
+base,stampmix,129,64,2028,63,128/1 0/8 R = 63
+base,stampmix,130,64,1998,63,128/2 0/8 R = 63
+base,stampmix,132,63,1947,62,128/4 0/8 R = 62
+base,stampmix,135,61,1888,60,128/7 0/8 R = 60
+base,stampmix,136,61,1893,60,128/8 0/8 R = 60
+sampled,stampgroup,120,35,671,34,112/8 0/8 R = 34
+sampled,stampgroup,128,32,660,32,120/8 0/8 R = 32
+sampled,stampgroup,129,32,898,31,128/1 0/8 R = 31
+sampled,stampgroup,130,32,707,31,128/2 0/8 R = 31
+sampled,stampgroup,132,32,694,31,128/4 0/8 R = 31
+sampled,stampgroup,135,31,688,30,128/7 0/8 R = 30
+sampled,stampgroup,136,31,677,30,128/8 0/8 R = 30
+sampled,stampmix,120,69,1340,68,112/8 0/8 R = 68
+sampled,stampmix,128,64,1338,64,120/8 0/8 R = 64
+sampled,stampmix,129,64,2042,63,128/1 0/8 R = 63
+sampled,stampmix,130,64,1994,63,128/2 0/8 R = 63
+sampled,stampmix,132,63,1333,62,128/4 0/8 R = 62
+sampled,stampmix,135,61,1362,60,128/7 0/8 R = 60
+sampled,stampmix,136,61,1346,60,128/8 0/8 R = 60
+recent,stampgroup,120,35,677,34,112/8 0/8 R = 34
+recent,stampgroup,128,32,684,32,120/8 0/8 R = 32
+recent,stampgroup,129,32,916,31,128/1 0/8 R = 31
+recent,stampgroup,130,32,676,31,128/2 0/8 R = 31
+recent,stampgroup,132,32,690,31,128/4 0/8 R = 31
+recent,stampgroup,135,31,681,30,128/7 0/8 R = 29 | 128/7 112/8 R = 1
+recent,stampgroup,136,31,663,30,128/8 0/8 R = 30
+recent,stampmix,120,69,1368,68,112/8 0/8 R = 68
+recent,stampmix,128,64,1309,64,120/8 0/8 R = 44 | 120/8 112/8 R = 1 | 120/8 R 112/8 = 19
+recent,stampmix,129,64,1997,63,128/1 0/8 R = 63
+recent,stampmix,130,64,1988,63,128/2 0/8 R = 63
+recent,stampmix,132,63,1375,62,128/4 0/8 R = 61 | 128/4 112/8 R = 1
+recent,stampmix,135,61,1365,60,128/7 0/8 R = 60
+recent,stampmix,136,61,1306,60,128/8 0/8 R = 34 | 128/8 112/8 R = 1 | 128/8 R 112/8 = 25
