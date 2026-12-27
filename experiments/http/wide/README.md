@@ -7,6 +7,21 @@ work and added a separate high-concurrency comparison.
 
 [Intel results and replay](results/intel/README.md) give the direct
 pool comparisons, individual passes and a 16× longer echo follow-up.
+The [AMD results](results/amd/README.md) repeat those conditions on
+32 cores and add the proxy. The [follow-up protocol](FOLLOWUP.md)
+crosses runtime choice with worker counts, group keys for upstream
+sockets and an actual oha client built on each runtime.
+
+The [connection audit](audit.py) checks accepted sockets against each
+prescribed client count. In `sockets.csv`, `accepted` is the server
+accept count for direct HTTP and the **origin** count for Pingora.
+The proxy can use a different number of upstream and downstream
+connections. Blank per-socket ranges mean only totals were recorded.
+The `directions.csv` files count direct improvements *within the same
+pair*. For instance, `cpu_rate_p99` requires lower combined CPU, more
+replies/s and lower p99 in that pair. `pass_limits` separately applies
+the CPU, rate, p99 and p99.9 cutoffs. We leave these combinations blank
+at a fixed offered rate.
 
 ## What varies
 

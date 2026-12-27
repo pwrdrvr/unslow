@@ -1,0 +1,9 @@
+panel,case,before,after,metric,pairs,better,change_pct,after_ran_first_pct,after_ran_later_pct,both_favor_after
+261227323,echo,T,U,total_cpu_ns,8,8,-4.9591,-4.3511,-5.9128,True
+261227323,echo,T,U,rate,8,8,50.8133,52.9382,48.474,True
+261227323,echo,T,U,p99_us,8,8,-43.6625,-43.6625,-43.6716,True
+261227323,echo,T,U,p999_us,8,7,-26.0056,-24.4069,-28.0962,True
+261227324,echo,T,U,total_cpu_ns,8,8,-6.4364,-6.224,-6.8889,True
+261227324,echo,T,U,rate,8,8,47.5094,51.7748,44.2013,True
+261227324,echo,T,U,p99_us,8,8,-42.747,-43.9339,-42.6294,True
+261227324,echo,T,U,p999_us,8,6,-20.1958,-29.9865,-6.6595,True

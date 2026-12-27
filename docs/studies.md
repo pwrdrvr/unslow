@@ -17,6 +17,8 @@ checks the runtime in the upstream callback of a reverse proxy. These
 studies separate server and client CPU and report tail regressions.
 The [32-vCPU Intel repeat](../experiments/http/wide/results/intel/README.md)
 uses fresh random orders and a separate longer run.
+The [32-core AMD run](../experiments/http/wide/results/amd/README.md)
+also tests the proxy and HTTP service with shared and separate CPU sets.
 The [connection audit](../experiments/http/KEEPALIVE.md) checks
 accepted sockets and distinguishes the two legs of the proxy.
 

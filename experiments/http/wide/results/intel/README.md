@@ -108,4 +108,5 @@ orders using that build. Both sets use the same server and oha digests.
 python3 -B -m wide.replay wide/results/intel --check --stages server traffic jobs client
 python3 -B -m wide.effects wide/results/intel --check --stages server traffic jobs client
 python3 -B -m wide.confirm wide/results/intel --check
+python3 -B -m wide.audit wide/results/intel --without-proxy --check
 ```
