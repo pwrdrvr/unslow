@@ -7,6 +7,13 @@ pub use clock::LocalRuntime;
 #[cfg(feature = "tokio")]
 pub use tokio::runtime::LocalOptions;
 
+#[cfg(all(feature = "tokio", tokio_unstable))]
+pub(crate) mod inspection;
+#[cfg(all(feature = "tokio", tokio_unstable))]
+pub use inspection::{
+    HistogramConfiguration, HistogramScale, InvalidHistogramConfiguration, LogHistogram,
+    LogHistogramBuilder, TaskMeta,
+};
 mod options;
 pub(crate) use options::Threads;
 #[cfg(all(feature = "tokio", tokio_unstable))]
@@ -521,6 +528,7 @@ impl Runtime {
     }
 
     /// Spawn a future. See `Handle::spawn`.
+    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
     pub fn spawn<F>(&self, future: F) -> JoinHandle<F::Output>
     where
         F: Future + Send + 'static,
@@ -696,6 +704,7 @@ impl Handle {
     }
 
     /// Submit from any thread. A closed runtime returns a cancelled join.
+    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
     pub fn spawn<F>(&self, future: F) -> JoinHandle<F::Output>
     where
         F: Future + Send + 'static,
@@ -888,7 +897,8 @@ impl Driver {
         // The lighter tokio feature still supports owner-only pools.
         let need_context = cfg!(feature = "full");
         #[cfg(tokio_unstable)]
-        let need_context = need_context || config.threads.seed.is_some();
+        let need_context =
+            need_context || config.threads.seed.is_some() || config.threads.inspection.enabled();
         if !drivers.io && !drivers.time && !need_context {
             return Ok((Core::new(config, None), None));
         }

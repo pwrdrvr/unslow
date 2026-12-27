@@ -175,6 +175,7 @@ impl LocalRuntime {
     }
 
     /// Schedule a movable future on Unslow's caller lane.
+    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
     pub fn spawn<F>(&self, future: F) -> JoinHandle<F::Output>
     where
         F: Future + Send + 'static,

@@ -93,6 +93,7 @@ impl<T> JoinSet<T> {
     }
 
     /// Spawn on the current Unslow runtime, inheriting the current owner.
+    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
     pub fn spawn<F>(&mut self, task: F) -> AbortHandle
     where
         F: Future<Output = T> + Send + 'static,
@@ -102,6 +103,7 @@ impl<T> JoinSet<T> {
     }
 
     /// Spawn on an explicit Unslow runtime.
+    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
     pub fn spawn_on<F>(&mut self, task: F, handle: &Handle) -> AbortHandle
     where
         F: Future<Output = T> + Send + 'static,

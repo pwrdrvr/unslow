@@ -155,6 +155,11 @@ pub(crate) fn current() -> Option<Handle> {
     inspect(|c| c.handle.clone())
 }
 
+#[cfg(all(feature = "tokio", tokio_unstable))]
+pub(crate) fn observed_handle() -> Option<Handle> {
+    inspect(|c| c.handle.core.recorder.is_some().then(|| c.handle.clone())).flatten()
+}
+
 pub(crate) fn local_worker(core: &Arc<Core>) -> Option<usize> {
     inspect(|c| c.physical.worker(core)).flatten()
 }
@@ -172,7 +177,10 @@ pub struct EnterGuard<'a> {
     _restore: Restore,
     #[cfg(feature = "tokio")]
     _driver: Option<tokio::runtime::EnterGuard<'a>>,
-    _thread: PhantomData<(&'a Handle, MutexGuard<'a, ()>)>,
+    // The guard restores *owned* handles. Neither drop path dereferences
+    // the handle used to enter. The marker only prevents transfer between
+    // threads, including when driver support isn't linked.
+    _thread: PhantomData<(&'a (), MutexGuard<'static, ()>)>,
 }
 
 impl fmt::Debug for EnterGuard<'_> {

@@ -59,6 +59,12 @@ where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
 {
+    // Instrumentation callbacks may themselves enter a runtime or submit.
+    // Avoid holding the CURRENT borrow across them.
+    #[cfg(all(feature = "tokio", tokio_unstable))]
+    if let Some(handle) = context::observed_handle() {
+        return handle.spawn(future);
+    }
     let result = context::with_current(|handle, worker| handle.core.submit(worker, future));
     accepted_or_cancelled(result)
 }
@@ -490,7 +496,37 @@ const NOTIFIED: u8 = 2;
 const CANCEL: u8 = 4;
 const DONE: u8 = 8;
 
+pub(crate) struct Submission<F> {
+    pub(crate) future: F,
+    id: std::num::NonZeroU64,
+    #[cfg(all(feature = "tokio", tokio_unstable))]
+    trace: Option<Box<crate::runtime::inspection::Trace>>,
+}
+
+impl<F> Submission<F> {
+    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
+    pub(crate) fn new(
+        future: F,
+        #[cfg(all(feature = "tokio", tokio_unstable))] recorder: Option<
+            &Arc<crate::runtime::inspection::Recorder>,
+        >,
+    ) -> Self {
+        let id = Id::next();
+        Self {
+            future,
+            id,
+            #[cfg(all(feature = "tokio", tokio_unstable))]
+            trace: {
+                let at = std::panic::Location::caller();
+                recorder.map(|r| crate::runtime::inspection::Trace::start(r, Id::owner(id), at))
+            },
+        }
+    }
+}
+
 struct Task<F: Future> {
+    #[cfg(all(feature = "tokio", tokio_unstable))]
+    trace: Option<Box<crate::runtime::inspection::Trace>>,
     id: std::num::NonZeroU64,
     state: AtomicU8,
     owner: AtomicUsize,
@@ -506,13 +542,18 @@ struct Task<F: Future> {
 // Completion transfers its two disjoint cells independently via phase.
 unsafe impl<F: Future + Send> Sync for Task<F> where F::Output: Send {}
 
-pub(crate) fn create<F>(home: &Arc<Lane>, future: F) -> (Arc<dyn Runnable>, JoinHandle<F::Output>)
+pub(crate) fn create<F>(
+    home: &Arc<Lane>,
+    submission: Submission<F>,
+) -> (Arc<dyn Runnable>, JoinHandle<F::Output>)
 where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
 {
     let task = Arc::new(Task {
-        id: Id::next(),
+        id: submission.id,
+        #[cfg(all(feature = "tokio", tokio_unstable))]
+        trace: submission.trace,
         state: AtomicU8::new(NOTIFIED),
         owner: AtomicUsize::new(home.id),
         home: home.clone(),
@@ -522,7 +563,7 @@ where
             result: UnsafeCell::new(None),
             waiter: UnsafeCell::new(None),
         },
-        future: UnsafeCell::new(Some(future)),
+        future: UnsafeCell::new(Some(submission.future)),
     });
     let join = JoinHandle {
         task: Source::Owner(task.clone()),
@@ -591,6 +632,10 @@ where
         #[cfg(all(feature = "tokio", tokio_unstable))]
         if matches!(&result, Err(e) if e.is_panic()) {
             self.home.task_panicked();
+        }
+        #[cfg(all(feature = "tokio", tokio_unstable))]
+        if let Some(trace) = &self.trace {
+            trace.terminate();
         }
         self.completion.complete(result);
     }
@@ -690,6 +735,8 @@ where
         }
         let _current = identity::enter(self.id);
         self.owner.store(lane, Relaxed);
+        #[cfg(all(feature = "tokio", tokio_unstable))]
+        let start = self.trace.as_ref().and_then(|t| t.before());
         let result = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: the successful CAS uniquely claimed RUNNING. Only the
             // holder of this right may poll or destroy the pinned future.
@@ -707,6 +754,10 @@ where
             std::mem::forget(guard);
             output
         }));
+        #[cfg(all(feature = "tokio", tokio_unstable))]
+        if let Some(trace) = &self.trace {
+            trace.after(start);
+        }
         match result {
             Ok(Poll::Ready(value)) => self.finish(Ok(value)),
             Ok(Poll::Pending) => return self.suspend(),

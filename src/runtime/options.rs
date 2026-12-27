@@ -11,6 +11,8 @@ pub(crate) type Callback = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default, Clone)]
 pub(crate) struct Threads {
+    #[cfg(all(feature = "tokio", tokio_unstable))]
+    pub(crate) inspection: super::inspection::Inspection,
     pub name: Option<Arc<str>>,
     pub stack: Option<usize>,
     pub start: Option<Callback>,
@@ -59,6 +61,8 @@ impl Threads {
 
     #[cfg(feature = "tokio")]
     pub(crate) fn blocking(&self, b: &mut tokio::runtime::Builder) {
+        #[cfg(tokio_unstable)]
+        self.inspection.configure(b);
         if let Some(name) = &self.name {
             b.name(name.as_ref());
         }

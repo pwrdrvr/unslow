@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 pub(crate) struct Core {
     pub(crate) id: crate::runtime::Id,
     pub config: Config,
+    #[cfg(all(feature = "tokio", tokio_unstable))]
+    pub(crate) recorder: Option<Arc<crate::runtime::inspection::Recorder>>,
     lanes: Vec<Arc<Lane>>,
     next: AtomicUsize,
     stopping: AtomicBool,
@@ -320,6 +322,7 @@ impl Lane {
         }
     }
 
+    #[cfg(test)]
     fn inject<F>(
         self: &Arc<Self>,
         future: F,
@@ -329,11 +332,31 @@ impl Lane {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
+        self.inject_ready(
+            task::Submission::new(
+                future,
+                #[cfg(all(feature = "tokio", tokio_unstable))]
+                None,
+            ),
+            stopping,
+        )
+    }
+
+    fn inject_ready<F>(
+        self: &Arc<Self>,
+        submission: task::Submission<F>,
+        stopping: &AtomicBool,
+    ) -> Result<JoinHandle<F::Output>, F>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
         let mut inbox = lock(&self.inbox);
         if stopping.load(Acquire) {
-            return Err(future);
+            drop(inbox);
+            return Err(submission.future);
         }
-        let (task, join) = task::create(self, future);
+        let (task, join) = task::create(self, submission);
         if inbox.jobs.is_empty() {
             self.pending.store(true, Release);
         }
@@ -639,6 +662,11 @@ impl Core {
                 .collect();
             Core {
                 id: crate::runtime::Id::next(),
+                #[cfg(all(feature = "tokio", tokio_unstable))]
+                recorder: config
+                    .threads
+                    .inspection
+                    .bind(driver.as_ref(), config.workers),
                 config,
                 lanes,
                 watch,
@@ -674,18 +702,36 @@ impl Core {
         Some(rt.handle().clone())
     }
 
+    #[cfg(all(feature = "tokio", tokio_unstable))]
+    pub(crate) fn stock_metrics(&self) -> Option<tokio::runtime::RuntimeMetrics> {
+        if let Some(d) = &self.driver {
+            return Some(d.metrics());
+        }
+        lock(&self.blocking).as_ref().map(|rt| rt.metrics())
+    }
+
+    #[cfg_attr(all(feature = "tokio", tokio_unstable), track_caller)]
     pub fn submit<F>(&self, worker: Option<usize>, future: F) -> Result<JoinHandle<F::Output>, F>
     where
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
+        #[cfg(all(feature = "tokio", tokio_unstable))]
+        if self.recorder.is_some() && self.stopping.load(Acquire) {
+            return Err(future);
+        }
+        let submission = task::Submission::new(
+            future,
+            #[cfg(all(feature = "tokio", tokio_unstable))]
+            self.recorder.as_ref(),
+        );
         let caller =
             worker.is_none() && self.config.workers == 0 && crate::context::active_caller(self);
         let Some(worker) = worker.or_else(|| caller.then_some(0)) else {
             let id = crate::context::root_owner(self, || {
                 self.next.fetch_add(1, Relaxed) % self.lanes.len()
             });
-            return self.lanes[id].inject(future, &self.stopping);
+            return self.lanes[id].inject_ready(submission, &self.stopping);
         };
         let id = if worker < self.lanes.len() {
             worker
@@ -695,9 +741,10 @@ impl Core {
         let lane = &self.lanes[id];
         let mut q = lock(&lane.queue);
         if q.closed || self.stopping.load(Acquire) {
-            return Err(future);
+            drop(q);
+            return Err(submission.future);
         }
-        let (task, join) = task::create(lane, future);
+        let (task, join) = task::create(lane, submission);
         let placed = id + lane.stride * q.driver;
         q.push(
             Ready {
