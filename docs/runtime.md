@@ -24,6 +24,19 @@ by worker ID modulo the number of owners.
 | `cpu_budget(4).threads_per_cpu(4).busy_target(25)` | 4 | 16 | 25% | 4 | 12 |
 | `cpu_budget(4).worker_threads(10).busy_target(25)` | 4 | 10 | 25% | 3 | 7 |
 
+For four owners, a fifth worker backs only owner 0. Workers 5, 6 and
+7 then back owners 1, 2 and 3. Each complete group of four adds one
+reserve **per owner**. Eight workers can cover one held poll on every
+owner locally, while sixteen can cover three. Once a lane runs out of
+local reserves, progress may require moving the queued task to another
+owner. The [reserve tests](../tests/reserve_layout.rs) record each
+child's physical worker while its ancestors are still blocked.
+
+Choose extra workers for the number and distribution of simultaneous
+stalls. A program with one hot lane can exhaust its local capacity while
+reserves on other lanes remain parked. For planned blocking work, use
+the blocking pool or an [explicit blocking section](#explicit-synchronous-sections).
+
 This sets normal concurrency. It neither pins workers nor imposes an OS CPU
 quota. A still-running poll and its replacement may overlap. Account for the
 caller, one coordinator for pools larger than one worker, the optional Tokio
