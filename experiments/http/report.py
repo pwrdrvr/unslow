@@ -98,10 +98,10 @@ def group(rows):
     return result
 
 
-def paired(rows, blocks=BLOCKS, grouping=group):
+def paired(rows, blocks=BLOCKS, grouping=group, *, measure=costs):
     for (panel, case, before, after), pairs in grouping(rows).items():
         run.require(len(pairs) == blocks, "missing block")
-        series = [(costs(a), costs(b)) for a, b in pairs]
+        series = [(measure(a), measure(b)) for a, b in pairs]
         for metric in series[0][0]:
             left = [x[metric] for x, y in series]
             right = [y[metric] for x, y in series]

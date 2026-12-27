@@ -243,8 +243,9 @@ def oha_call(oha, body, spec, port, mask):
     )
 
 
-def launch(program, oha, root, spec):
-    masks = cpus(spec)
+def launch(program, oha, root, spec, *, masks=None):
+    if masks is None:
+        masks = cpus(spec)
     external = spec["client"] == "oha"
     body = body_file(root, spec) if external else None
     with contextlib.ExitStack() as stack:
@@ -306,8 +307,11 @@ def launch(program, oha, root, spec):
         )
 
 
-def validate(row, spec):
-    require(row["spec"] == spec and row["masks"] == cpus(spec), "plan or masks")
+def validate(row, spec, *, masks=None):
+    require(
+        row["spec"] == spec and row["masks"] == (cpus(spec) if masks is None else masks),
+        "plan or masks",
+    )
     require(0 <= row["steal"] <= row["ticks"], "host usage")
     external = spec["client"] == "oha"
     client, web, db = row["load"], row["web"], row["catalog"]

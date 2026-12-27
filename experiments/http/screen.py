@@ -24,13 +24,13 @@ def compare(pairs):
     return [median(b[k] for _, b in pairs) / median(a[k] for a, _ in pairs) for k in FIELDS]
 
 
-def evaluate(rows, blocks=report.BLOCKS, grouping=report.group):
+def evaluate(rows, blocks=report.BLOCKS, grouping=report.group, *, measure=report.costs):
     for (panel, case, before, after), pairs in grouping(rows).items():
         # The original external panels omitted p99.9. Fixed demand caps rate.
         if panel in run.EXTERNAL or panel == "client-paced":
             continue
         run.require(len(pairs) == blocks and blocks >= 2, "need at least two complete blocks")
-        values = [(report.costs(a), report.costs(b)) for a, b in pairs]
+        values = [(measure(a), measure(b)) for a, b in pairs]
         ratios = compare(values)
         outcomes = [verdict(compare([pair])) for pair in values]
         omitted = [verdict(compare(values[:i] + values[i + 1 :])) for i in range(blocks)]
