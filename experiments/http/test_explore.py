@@ -90,6 +90,18 @@ class OfflineStudy(unittest.TestCase):
                         self.assertAlmostEqual(
                             row["total_cpu_ns"], row["user_ns"] + row["sys_ns"], delta=0.00001
                         )
+                        for field in ("user_ns", "sys_ns", "switches"):
+                            pieces = [row[k + "_" + field] for k in ("web", "load", "catalog")]
+                            self.assertAlmostEqual(
+                                row[field], sum(v for v in pieces if v is not None), delta=2.1e-6
+                            )
+                        for part in ("web", "load", "catalog"):
+                            if row[part + "_cpu_ns"] is not None:
+                                self.assertAlmostEqual(
+                                    row[part + "_cpu_ns"],
+                                    row[part + "_user_ns"] + row[part + "_sys_ns"],
+                                    delta=1.6e-6,
+                                )
                         if item["endpoint"] != "proxy":
                             self.assertEqual(item["lanes"], row["accepted"])
                             if row["one"] is not None:
@@ -123,6 +135,37 @@ class OfflineStudy(unittest.TestCase):
         ]
         self.assertEqual([r["blockWins"] for r in match["runs"]], [8, 8])
         self.assertEqual([round(r["med"][0][1]) for r in match["runs"]], [263682, 266709])
+
+    def test_transfer_cost_components(self):
+        fields = self.data["fields"]
+        web, client = fields.index("web_sys_ns"), fields.index("load_cpu_ns")
+        switches, cpu = fields.index("web_switches"), fields.index("total_cpu_ns")
+        counts = Counter()
+        for x in self.items:
+            if x["study"] not in ("Long echo", "8 GiB streams") or x["workers"] != 32:
+                continue
+            for order in x["runs"]:
+                for stock, owner in order["blocks"]:
+                    counts[x["study"], x["route"]] += 1
+                    self.assertGreater(owner[switches], stock[switches])
+                    if x["route"] == "download":
+                        self.assertGreater(owner[web], stock[web])
+                        self.assertGreater(owner[cpu], stock[cpu])
+                    else:
+                        self.assertLess(owner[web], stock[web])
+                        self.assertLess(owner[cpu], stock[cpu])
+                    if x["route"] == "upload":
+                        self.assertGreater(owner[client], stock[client])
+                        self.assertGreater(stock[web] - owner[web], stock[cpu] - owner[cpu])
+        self.assertEqual(
+            counts,
+            {
+                ("Long echo", "echo"): 48,
+                ("8 GiB streams", "echo"): 32,
+                ("8 GiB streams", "upload"): 32,
+                ("8 GiB streams", "download"): 32,
+            },
+        )
 
     def test_embedded_data(self):
         body = explore.render(self.data)

@@ -76,6 +76,14 @@ For downloads with the same client, combined CPU rose from 46.1 /
 641 / 694 per thousand replies. Neither the switch count nor the
 time breakdown identifies a causal mechanism.
 
+These directions hold beyond the medians. In all 96 pairs at 32 workers
+the Unslow server switched more often. In all 64 upload and echo pairs
+it spent less system time per reply. In all 32 download pairs it spent
+more. For uploads the saving in server system time alone exceeded the
+combined CPU saving in every pair. Client CPU rose in all 32. See
+[the accounting checks](../../../test_explore.py) and
+[individual blocks](../../../EXPLORER.md).
+
 At eight workers, Tokio uploads already reached 294k / 287k with
 49.8 / 49.8 µs combined CPU. Using eight Unslow workers brought the
 cost to 46.9 / 46.7 µs, but raised p99.9 from 3.8 / 4.7 to 8.8 / 6.9 ms.

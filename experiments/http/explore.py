@@ -57,6 +57,15 @@ METRICS = screen.FIELDS + (
     "switches",
     "elapsed_ms",
     "process_ms",
+    "web_user_ns",
+    "web_sys_ns",
+    "web_switches",
+    "load_user_ns",
+    "load_sys_ns",
+    "load_switches",
+    "catalog_user_ns",
+    "catalog_sys_ns",
+    "catalog_switches",
 )
 TRACES = METRICS + (
     "accepted",

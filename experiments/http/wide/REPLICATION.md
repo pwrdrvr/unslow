@@ -6,6 +6,13 @@ individual pairs. The longer released-oha echo test improved combined
 CPU, throughput and p99 together more consistently, in 48/48 pairs.
 It met the more demanding four limits in 34/48.
 
+The [cost breakdown](../EXPLORER.md) shows lower server system time
+and **more** server context switches per reply in each of the 48
+longer pairs. Switches rose 3.7–5.2× on Intel, 3.1–4.0× on AMD and
+1.5–2.0× on Graviton3. These are ranges of the individual paired
+ratios. Neither process CPU nor switch counts identify the system calls
+responsible for those differences.
+
 This is a retrospective comparison of the same run plans. The
 [full table](results/replication.csv) covers the 54 original uncapped
 T/U and S/H settings, one longer echo confirmation, and two paced

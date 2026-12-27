@@ -27,6 +27,11 @@ network. The links to the raw files and methods go to GitHub.
 * **Changing the server.** Select Web server on Intel, then Upload,
   Download or Echo and 8 GiB streams. Compare either oha or Hyper at
   8 and 32 workers on the same CPU set.
+* **Accounting.** On the same 32-worker upload, choose **More metrics**
+  above the bars. Compare Server system time, Server switches and Client
+  CPU. Across both clients the server used less system time but switched
+  more often in all 32 pairs. Repeat on Download to see system time rise.
+  The CPU, switches and latency table gives absolute values by process.
 * **Proxy.** Select Pingora for the shared upstream pool or for a
   separate pool key per client where available. Its accepted sockets
   belong to the origin. Watch for extra opens after warmup.
@@ -54,6 +59,8 @@ runtime. The [selection study](wide/FOLLOWUP.md) covers the
 separate question of choosing a width on a different order.
 
 CPU includes user and system time from all roles per measured reply.
+For a proxy the server columns describe the proxy, and the third
+process is the origin. The third process in a basket trial supplies prices.
 The tables use ratios of medians. Bars compare individual pairs.
 A pass requires the [existing CPU, throughput and two tail limits](screen.py).
 A colored dot summarizes classifications across orders. A paced rate

@@ -87,6 +87,8 @@ tr:last-child td{border:0}
 .chart{border-top:1px solid var(--edge);padding:16px 23px}
 .chart .buttons button{padding:5px 9px;font-size:12px}
 .chart .spread{flex-wrap:wrap;gap:7px}
+#extra{font-size:12px;min-height:31px;width:auto;padding:4px 8px;cursor:pointer}
+#extra[data-active=true]{color:var(--green);background:var(--mint);border-color:#91beb5}
 .chart svg{display:block;width:100%;margin:6px 0;overflow:visible}
 .chart text{font-size:12px;fill:var(--soft);font-family:inherit}
 .footbar{padding:12px 23px;background:#f5faf8;border-top:1px solid var(--edge)}
@@ -163,6 +165,10 @@ h2{font-size:21px}
 .facts{gap:3px 12px}
 .chart .buttons{width:100%}
 .chart .buttons button{font-size:11px;padding:6px 3px}
+.chart .controls{display:contents}
+.chart .buttons{order:3}
+.chart h3{font-size:15px}
+#extra{order:2;min-width:0;width:160px;max-width:53%;padding-inline:3px}
 th,td{padding:6px 3px}
 .scroll :is(td,th):first-child:not([colspan]){position:sticky;left:0;background:#fff;box-shadow:1px 0 var(--edge);padding-right:9px}
 .scroll .chosen td:first-child{background:var(--mint)}
@@ -203,7 +209,11 @@ body{background:#fff;font-size:12px}article{border:0}
     <div id="title" class="pad top"></div>
     <div class="seed" id="medians"></div>
     <div class="chart">
-      <div class="spread"><h3>Each paired block</h3><div id="metrics" class="buttons" role="group" aria-label="Plotted metric"></div></div>
+      <div class="spread"><h3>Each paired block</h3>
+        <div class="inline controls"><div id="metrics" class="buttons" role="group" aria-label="Plotted metric"></div>
+          <select id="extra" aria-label="More chart metrics"></select>
+        </div>
+      </div>
       <div id="plot"></div><p class="note" id="plotnote"></p>
     </div>
     <div id="connections" class="footbar"></div>
@@ -254,9 +264,24 @@ const names = [
   "Switches / 1k replies",
   "Request window",
   "Client process",
+  "Server user time",
+  "Server system time",
+  "Server switches / 1k",
+  "Client user time",
+  "Client system time",
+  "Client switches / 1k",
+  "Price user time",
+  "Price system time",
+  "Price switches / 1k",
 ];
-const units = ["µs", "", "ms", "ms", "ms", "ms", "µs", "µs", "µs", "µs", "µs", "", "ms", "ms"];
-const scales = [.001, 1, .001, .001, .001, .001, .001, .001, .001, .001, .001, 1000, 1, 1];
+const switchCount = (k) => fields[k].endsWith("switches");
+const units = names.map((_, k) => switchCount(k) || k === 1 ? "" :
+  fields[k].endsWith("_ns") ? "µs" : "ms");
+const scales = names.map((_, k) => switchCount(k) ? 1000 :
+  fields[k].endsWith("_ms") || k === 1 ? 1 : .001);
+const metricName = (x, k) => x.endpoint === "proxy"
+  ? names[k].replace("Price", "Origin").replace("Server", "Proxy")
+  : names[k];
 const notes = {
   fork:
     "The server parses eight items, queries a separate TCP price service, then spawns and joins eight tasks to compute the bill.",
@@ -290,7 +315,7 @@ const sign = (v) => {
   return Math.abs(v) < .05 ? "≈0%" : (v < 0 ? "−" : "+") + fmt(Math.abs(v), digits) + "%";
 };
 const cls = (v, k) => Math.abs(v) < .05 ? "" : (k === 1 ? v > 0 : v < 0) ? "positive" : "negative";
-const number = (v, k) => v === null ? "–" : fmt(v * scales[k], k === 1 ? 0 : k === 11 ? 1 : 2);
+const number = (v, k) => v === null ? "–" : fmt(v * scales[k], k === 1 ? 0 : switchCount(k) ? 1 : 2);
 const total = (values) => values.reduce((a, b) => a + b, 0);
 const active = (a, b) => a === b ? "true" : "false";
 const range = (values) =>
@@ -470,10 +495,20 @@ function seedPanel(r, i, x) {
 }
 
 function chart(x) {
+  const choices = names.map((_, k) => k).filter((k) =>
+    k >= 4 && x.runs.every((r) => r.blocks.every(([a, b]) => a[k] > 0 && b[k] !== null))
+  );
+  if (metric >= 4 && !choices.includes(metric)) metric = 0;
+  const extra = el("extra");
+  extra.innerHTML = option(0, "More metrics", metric < 4) +
+    choices.map((k) => option(k, metricName(x,k), k === metric)).join("");
+  extra.dataset.active = String(metric >= 4);
   for (const b of el("metrics").children) {
     b.setAttribute("aria-pressed", active(Number(b.dataset.metric), metric));
   }
-  const vals = x.runs.flatMap((r) => r.blockChanges.map((b) => b[metric]));
+  const vals = x.runs.flatMap((r) => metric < 4 ? r.blockChanges.map((b) => b[metric])
+    : r.blocks.map(([a,b]) => (b[metric] / a[metric] - 1) * 100));
+  const label = metricName(x,metric);
   const bound = Math.max(1, ...vals.map(Math.abs)),
     w = Math.max(238, el("plot").clientWidth),
     h = 151,
@@ -481,28 +516,31 @@ function chart(x) {
     gap = w < 490 ? 12 : 22;
   const dx = (w - 2 * gutter - gap) / 16, scale = 46 / bound, mid = 63;
   const base = (i, k) => gutter + dx * (i * 8 + k + .5) + i * gap;
+  const canLabel = dx > Math.max(...vals.map((v) => sign(v).length)) * 6.8 + 3;
+  const valuePair = (i) => x.runs[Math.floor(i / 8)].blocks[i % 8]
+    .map((t) => number(t[metric], metric)).join(" → ") + " " + units[metric];
   let desc = vals.map((v, i) => (i < 8 ? "A" : "B") + (i % 8 + 1) + " " + sign(v)).join(", ");
   let svg = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${
-    names[metric]
+    label
   } changes by block. ${desc}">
  <line x1="0" x2="${w}" y1="${mid}" y2="${mid}" stroke="#a0b3b0"/>
  <line x1="${w / 2}" x2="${w / 2}" y1="8" y2="111" stroke="#d9e1df" stroke-dasharray="4 4"/>
  <text x="0" y="${mid - 6}" style="font-size:11px">0%</text>`;
   vals.forEach((v, i) => {
     const pos = base(i > 7 ? 1 : 0, i % 8), y = mid - v * scale;
-    const color = x.demand && metric === 1
+    const color = (x.demand && metric === 1) || switchCount(metric)
       ? "#657976"
       : cls(v, metric) === "positive"
       ? "#128073"
       : cls(v, metric) === "negative"
       ? "#c86239"
       : "#758684";
-    svg += `<g><title>Order ${i < 8 ? "A" : "B"}, block ${i % 8 + 1} · ${sign(v)}</title>
+    svg += `<g><title>Order ${i < 8 ? "A" : "B"}, block ${i % 8 + 1} · ${valuePair(i)} · ${sign(v)}</title>
    <line x1="${pos}" x2="${pos}" y1="${mid}" y2="${y}" stroke="${color}" stroke-width="${
       Math.min(dx * .51, 18)
     }" />
    ${
-      w > 820 && bound < 1000
+      canLabel
         ? `<text x="${pos}" y="${y + (v > 0 ? -5 : 12)}" text-anchor="middle" style="font-size:10px">${
           sign(v)
         }</text>`
@@ -511,18 +549,21 @@ function chart(x) {
   });
   x.runs.forEach((r, i) => {
     const list = vals.slice(8 * i, 8 * i + 8);
+    const summary = (i ? "B" : "A") + " · " + sign(Math.min(...list)) + " to " + sign(Math.max(...list));
+    const size = Math.min(w < 465 ? 10.5 : 12, (w - gap) / (1.12 * summary.length));
     svg += `<text x="${base(i, 3.5)}" y="143" text-anchor="middle" style="font-size:${
-      w < 465 ? 10.5 : 12
-    }px">${i ? "B" : "A"} · ${sign(Math.min(...list))} to ${sign(Math.max(...list))}</text>`;
+      size
+    }px">${summary}</text>`;
   });
   el("plot").innerHTML = svg + "</svg>";
-  const favored = vals.filter((v) => metric === 1 ? v > 0 : v < 0).length;
+  const rises = vals.filter((v) => v > 0).length, falls = vals.filter((v) => v < 0).length;
   el("plotnote").textContent =
     (x.demand && metric === 1
       ? "The client capped demand."
-      : names[metric] + " " + (metric === 1 ? "increased" : "decreased") + " in " + favored +
+      : label + (rises > falls ? " increased" : " decreased") + " in " + Math.max(rises, falls) +
         " of 16 pairs.") +
-    " Each bar shows the change from Tokio to Unslow. Above zero means an increase.";
+    " Each bar shows the change from Tokio to Unslow. Above zero means an increase." +
+    (switchCount(metric) ? " More switches can coincide with lower CPU cost." : "");
 }
 function connections(x) {
   const leg = x.endpoint === "proxy" ? "origin" : "web";
@@ -561,9 +602,9 @@ function connections(x) {
   }</p>`;
 }
 function breakdown(x) {
-  const rows = names.map((k, i) => {
+  const rows = names.map((_, i) => {
     if (x.runs[0].med[0][i] === null) return "";
-    const label = x.endpoint === "proxy" ? k.replace("Price", "Origin").replace("Server", "Proxy") : k;
+    const label = metricName(x, i);
     return `<tr><td>${label}${units[i] ? " (" + units[i] + ")" : ""}</td>${
       x.runs.flatMap((r) => r.med.map((m) => "<td>" + number(m[i], i) + "</td>")).join("")
     }</tr>`;
@@ -783,6 +824,10 @@ el("metrics").onclick = (e) => {
     metric = Number(e.target.dataset.metric);
     chart(current);
   }
+};
+el("extra").onchange = (e) => {
+  metric = Number(e.target.value);
+  chart(current);
 };
 el("hosts").onclick = (e) => {
   if (e.target.matches("button")) choose(e.target.dataset.id, current.route, current.endpoint);
