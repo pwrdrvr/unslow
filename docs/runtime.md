@@ -280,6 +280,8 @@ two admission totals. If these checks disagree twice, it locks that queue
 and inbox in that order for one sample. This protects a sleeping task's
 contribution while short jobs come and go. Owners can still change between
 samples. The result is unsuitable as a synchronization barrier.
+The [live count study](../compat/tokio/counts/README.md) covers idle reads,
+sampling during active joins and changes to the cost of spawning tasks.
 
 - `spawns` counts accepted tasks, including roots in the inbox.
   `nested_spawns` counts submissions from a worker of this runtime.

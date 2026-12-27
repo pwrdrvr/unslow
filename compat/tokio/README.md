@@ -58,6 +58,8 @@ sources and identical stock binaries. It checks which gains and losses
 recur and how many workers actually participated.
 For one-owner services, a [separate configuration study](DRIVER.md)
 keeps the same request code and changes where the reactor runs.
+The [live task count study](counts/README.md) compares the unchanged
+`scheduler_counts` application with active sampling during nested joins.
 
 ## Compiled, executed and passed
 
