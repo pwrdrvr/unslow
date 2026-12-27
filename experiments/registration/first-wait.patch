@@ -1,0 +1,167 @@
+--- a/src/scheduler.rs
++++ b/src/scheduler.rs
+@@ -553,10 +553,37 @@
+         }
+     }
+
++    #[cfg(test)]
+     fn next(&self, worker: usize, core: &Core, yielded: Option<Job>) -> Option<Job> {
++        self.next_after(worker, core, yielded, &mut task::FirstWait::default())
++    }
++
++    fn next_after(
++        &self,
++        worker: usize,
++        core: &Core,
++        mut yielded: Option<Job>,
++        wait: &mut task::FirstWait,
++    ) -> Option<Job> {
+         let stopping = &core.stopping;
+         let slot = worker / self.stride;
+         let mut q = lock(&self.queue);
++        if wait.unresolved() {
++            debug_assert!(yielded.is_none());
++            if q.closed || stopping.load(Acquire) {
++                // The caller drops FirstWait outside this lock.
++                return None;
++            }
++            if let Some(job) = wait.commit(q.live.next()) {
++                // Neither retirement nor shutdown can pass the home lock
++                // before this reference is in the reserved slot.
++                q.live.insert(job);
++            } else {
++                drop(q);
++                yielded = wait.retry();
++                q = lock(&self.queue);
++            }
++        }
+         if q.driver == slot {
+             if q.burst.check_turn == q.stats.polls
+                 && q.driver_polling
+@@ -870,11 +897,12 @@
+         let slot = worker / self.lanes.len();
+         lock(&lane.queue).workers[slot].thread = Some(std::thread::current().id());
+         let mut yielded = None;
++        let mut wait = task::FirstWait::default();
+         self.drive(|| {
+-            let Some(task) = lane.next(worker, self, yielded.take()) else {
++            let Some(task) = lane.next_after(worker, self, yielded.take(), &mut wait) else {
+                 return std::task::Poll::Ready(());
+             };
+-            yielded = task.run(lane.id);
++            yielded = task.run_and_wait(lane.id, Some(&mut wait));
+             std::task::Poll::Pending
+         });
+         lock(&lane.queue).workers[slot].finish();
+--- a/src/task.rs
++++ b/src/task.rs
+@@ -378,9 +378,46 @@
+
+ pub(crate) type Job = Arc<dyn Runnable>;
+
++// The first suspension on a task's home driver can share the next
++// dequeue's lock. Ownership of RUNNING moves with the reference.
++#[derive(Default)]
++pub(crate) struct FirstWait(Option<Job>);
++
++impl FirstWait {
++    pub(crate) fn commit(&mut self, key: usize) -> Option<Job> {
++        if self.0.as_ref().is_some_and(|task| task.park_at(key)) {
++            self.0.take()
++        } else {
++            None
++        }
++    }
++
++    pub(crate) fn unresolved(&self) -> bool {
++        self.0.is_some()
++    }
++
++    pub(crate) fn retry(&mut self) -> Option<Job> {
++        self.0.take().and_then(|task| task.retry())
++    }
++}
++
++impl Drop for FirstWait {
++    fn drop(&mut self) {
++        if let Some(task) = self.0.take() {
++            task.cancel_wait();
++        }
++    }
++}
++
+ pub(crate) trait Runnable: Send + Sync {
+     /// Return the existing queue reference if this poll owes a wake.
+-    fn run(self: Arc<Self>, lane: usize) -> Option<Job>;
++    fn run(self: Arc<Self>, lane: usize) -> Option<Job> {
++        self.run_and_wait(lane, None)
++    }
++    fn run_and_wait(self: Arc<Self>, lane: usize, cache: Option<&mut FirstWait>) -> Option<Job>;
++    fn park_at(&self, key: usize) -> bool;
++    fn cancel_wait(self: Arc<Self>);
++    fn retry(self: Arc<Self>) -> Option<Job>;
+     fn abort(self: Arc<Self>);
+     fn close(&self);
+     fn finished(&self) -> bool;
+@@ -641,12 +678,19 @@
+         self.completion.complete(result);
+     }
+
+-    fn suspend(self: Arc<Self>) -> Option<Job> {
++    fn suspend(self: Arc<Self>, cache: Option<&mut FirstWait>) -> Option<Job> {
+         // Until the first suspension, the queue entry or RUNNING claimant
+         // already retains this task. Register before publishing idle so a
+         // detached future with no stored waker survives until shutdown.
+         let state = self.state.load(Acquire);
+         if state == RUNNING && self.key.load(Relaxed) == usize::MAX {
++            if let Some(cache) = cache
++                && self.owner.load(Relaxed) == self.home.id
++            {
++                debug_assert!(cache.0.is_none());
++                cache.0 = Some(self);
++                return None;
++            }
+             let Some(key) = self.home.retain(self.clone()) else {
+                 self.finish(Err(JoinError::cancelled(Id::owner(self.id))));
+                 return None;
+@@ -724,7 +768,30 @@
+     F: Future + Send + 'static,
+     F::Output: Send + 'static,
+ {
+-    fn run(self: Arc<Self>, lane: usize) -> Option<Job> {
++    fn cancel_wait(self: Arc<Self>) {
++        let _current = identity::enter(self.id);
++        self.finish(Err(JoinError::cancelled(Id::owner(self.id))));
++    }
++
++    fn retry(self: Arc<Self>) -> Option<Job> {
++        let _current = identity::enter(self.id);
++        self.suspend(None)
++    }
++
++    fn park_at(&self, key: usize) -> bool {
++        self.key.store(key, Relaxed);
++        if self
++            .state
++            .compare_exchange(RUNNING, 0, AcqRel, Acquire)
++            .is_ok()
++        {
++            return true;
++        }
++        self.key.store(usize::MAX, Relaxed);
++        false
++    }
++
++    fn run_and_wait(self: Arc<Self>, lane: usize, cache: Option<&mut FirstWait>) -> Option<Job> {
+         if let Err(s) = self
+             .state
+             .compare_exchange(NOTIFIED, RUNNING, AcqRel, Acquire)
+@@ -761,7 +828,7 @@
+         }
+         match result {
+             Ok(Poll::Ready(value)) => self.finish(Ok(value)),
+-            Ok(Poll::Pending) => return self.suspend(),
++            Ok(Poll::Pending) => return self.suspend(cache),
+             Err(payload) => self.finish(Err(JoinError::panicked(Id::owner(self.id), payload))),
+         }
+         None

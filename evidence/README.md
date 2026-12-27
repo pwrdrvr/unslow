@@ -16,6 +16,7 @@ before the TLS and shutdown fixes and subsequent scheduling work. Use a
 current build for applications. The historical checkout is useful for
 reproduction. See the [runtime design](../docs/runtime.md) for current policy.
 
+- [Sharing the first suspension lock](../experiments/registration/README.md) records a rejected attempt to save an extra lock and reference on sleeping tasks.
 - [Later runtime comparison](../experiments/bursts/RELEASE.md) checks
   `5ac68ac` against the historical version and Tokio with matched jobs
   and separate Linux CPU affinity controls.

@@ -16,9 +16,8 @@ PROBES = ("base", "strict")
 EXCHANGES = ("base", "linked", "strict")
 
 
-def root(rows):
+def root(rows, profiles=("chain", "compute", "fanout", "yield", "inject", "echo", "skew")):
     # scripts/pair.py emits adjacent processes with AB/BA order.
-    profiles = ("chain", "compute", "fanout", "yield", "inject", "echo", "skew")
     keys = list(itertools.product(profiles, (1, 4, 8), ("unslow1", "unslow4")))
     groups = {k: [] for k in keys}
     stream = iter(rows)
