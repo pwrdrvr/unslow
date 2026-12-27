@@ -29,7 +29,10 @@ ARMS = (("tokio", "tokio"), ("unslow", "tokio"), ("tokio", "unslow"), ("unslow",
 # Each arm once per position and each directed neighbor once per four blocks.
 ORDERS = ((0, 1, 3, 2), (1, 2, 0, 3), (2, 3, 1, 0), (3, 0, 2, 1))
 PRIMARY = ("pool", "caller", "oha", "paced")
-PLACEMENT = ("web4", "load3")
+LONG = {"long-web": ["echo", "large", "upload", "quote", "fork"], "long-load": ["echo", "large"]}
+PLACEMENT = ("web4", "load3", "external", "steady", *LONG)
+CLIENT_LAYOUT = ("load3", "long-load")
+EXTERNAL = ("oha", "paced", "external", "steady")
 PANELS = PRIMARY + PLACEMENT
 
 
@@ -40,19 +43,27 @@ def require(ok, message):
 
 def plan(panel, blocks, smoke=False):
     require(panel in PANELS and blocks > 0, "plan")
-    external = panel in ("oha", "paced")
+    external = panel in EXTERNAL
     for block in range(blocks):
         cases = list(CASES)
         if panel == "paced":
             cases = ["echo", "quote", "fork"]
+        if panel == "steady":
+            cases = ["echo", "upload", "quote", "fork"]
+        if panel in LONG:
+            cases = LONG[panel]
         for c in cases[block % len(cases) :] + cases[: block % len(cases)]:
             route, size, jobs, lanes = CASES[c]
             if panel == "paced":
                 jobs = 8192
+            if panel == "steady":
+                jobs = 16384
+            if panel in LONG:
+                jobs *= 3
             if smoke:
                 jobs, lanes = 64, 4
             arms = ORDERS[block % 4]
-            if external:
+            if external and panel not in PLACEMENT:
                 arms = (0, 1) if (block + list(CASES).index(c)) % 2 == 0 else (1, 0)
             for position, i in enumerate(arms):
                 server, client = ARMS[i]
@@ -61,7 +72,9 @@ def plan(panel, blocks, smoke=False):
                     client += "-ct"
                 if panel in PLACEMENT:
                     engine = ("tokio", "unslow", "tokio-sharded", "unslow-sharded")[i]
-                    server, client = (engine, "tokio") if panel == "web4" else ("tokio", engine)
+                    server, client = (
+                        ("tokio", engine) if panel in CLIENT_LAYOUT else (engine, "tokio")
+                    )
                 yield dict(
                     panel=panel,
                     case=c,
@@ -73,7 +86,7 @@ def plan(panel, blocks, smoke=False):
                     client="oha" if external else client,
                     jobs=jobs,
                     lanes=lanes,
-                    qps=4000 if panel == "paced" else 0,
+                    qps={"paced": 4000, "steady": 25000}.get(panel, 0),
                 )
 
 
@@ -328,7 +341,7 @@ def validate(row, spec):
 def collect(path, program, oha, panel, blocks, smoke):
     require(set(range(8)) <= os.sched_getaffinity(0), "needs Linux CPUs 0 to 7")
     identity = {"application": sha(program)}
-    if panel in ("oha", "paced"):
+    if panel in EXTERNAL:
         identity["oha"] = sha(oha)
         require(identity["oha"] == OHA_SHA, "use the specified oha binary")
     with path.open("x") as out, tempfile.TemporaryDirectory() as root:
