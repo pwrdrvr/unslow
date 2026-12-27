@@ -540,6 +540,17 @@ fn isolate(f: impl FnOnce()) {
     }
 }
 
+// A task that panics must run its destructors during the original unwind.
+// Delaying the drop until after catch_unwind hides thread::panicking() from
+// poison guards. Catch a second panic here, retaining the poll's payload.
+struct PollGuard<'a, F>(Pin<&'a mut Option<F>>);
+
+impl<F> Drop for PollGuard<'_, F> {
+    fn drop(&mut self) {
+        isolate(|| self.0.set(None));
+    }
+}
+
 impl<F> Task<F>
 where
     F: Future + Send + 'static,
@@ -670,13 +681,19 @@ where
         let result = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: the successful CAS uniquely claimed RUNNING. Only the
             // holder of this right may poll or destroy the pinned future.
-            let future = unsafe { Pin::new_unchecked(&mut *self.future.get()) };
-            Borrowed::with_waker(&self, |waker| {
-                future
+            let mut guard = PollGuard(unsafe { Pin::new_unchecked(&mut *self.future.get()) });
+            let output = Borrowed::with_waker(&self, |waker| {
+                guard
+                    .0
+                    .as_mut()
                     .as_pin_mut()
                     .unwrap()
                     .poll(&mut Context::from_waker(waker))
-            })
+            });
+            // The guard borrows the slot only. On a normal return the
+            // existing finish/suspend path owns destruction or retention.
+            std::mem::forget(guard);
+            output
         }));
         match result {
             Ok(Poll::Ready(value)) => self.finish(Ok(value)),

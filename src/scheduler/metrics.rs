@@ -51,6 +51,11 @@ impl Worker {
 }
 
 impl Core {
+    pub(crate) fn active_caller(&self) -> bool {
+        let q = lock(&self.lanes[0].queue);
+        q.caller_driving && q.workers[0].thread == Some(std::thread::current().id())
+    }
+
     pub(crate) fn disable_hot_slot(&self) {
         for lane in &self.lanes {
             lock(&lane.queue).fifo_only = true;
@@ -71,6 +76,16 @@ impl Core {
 }
 
 impl Metrics {
+    // In caller-driven mode the actual sleep belongs to Tokio's reactor.
+    // An empty adapter turn alone is not a park (the root can be runnable).
+    #[cfg(all(feature = "tokio", target_has_atomic = "64"))]
+    fn reactor(&self, index: usize) -> Option<tokio::runtime::RuntimeMetrics> {
+        let h = self.source.as_ref()?;
+        h.core.caller_clock.get()?;
+        assert_eq!(index, 0, "invalid worker index");
+        h.core.driver.as_ref().map(|d| d.metrics())
+    }
+
     fn worker<T>(&self, index: usize, f: impl FnOnce(&Worker, &Queue, usize) -> T) -> T {
         assert!(index < self.num_workers(), "invalid worker index");
         let handle = self.source.as_ref().expect("no runtime attached");
@@ -146,11 +161,19 @@ impl Metrics {
 
     /// Entries into a condition wait, including the initial wait.
     pub fn worker_park_count(&self, index: usize) -> u64 {
+        #[cfg(all(feature = "tokio", target_has_atomic = "64"))]
+        if let Some(metrics) = self.reactor(index) {
+            return metrics.worker_park_count(index);
+        }
         self.worker(index, |w, _, _| w.parks)
     }
 
     /// Wait entries plus returns.
     pub fn worker_park_unpark_count(&self, index: usize) -> u64 {
+        #[cfg(all(feature = "tokio", target_has_atomic = "64"))]
+        if let Some(metrics) = self.reactor(index) {
+            return metrics.worker_park_unpark_count(index);
+        }
         self.worker(index, |w, _, _| w.parks + w.wakeups)
     }
 

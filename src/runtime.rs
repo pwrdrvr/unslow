@@ -2,6 +2,10 @@
 
 #[cfg(feature = "tokio")]
 mod clock;
+#[cfg(feature = "tokio")]
+pub use clock::LocalRuntime;
+#[cfg(feature = "tokio")]
+pub use tokio::runtime::LocalOptions;
 
 pub use crate::context::EnterGuard;
 #[cfg(all(feature = "tokio", tokio_unstable))]
@@ -49,9 +53,10 @@ pub enum RuntimeFlavor {
     MultiThread,
 }
 
-/// The currently entered runtime's scheduler worker index.
+/// The active runtime worker index. On a current-thread runtime only the
+/// caller that owns the scheduler sees zero, even during its root future.
 pub fn worker_index() -> Option<usize> {
-    crate::worker_id()
+    crate::worker_id().or_else(context::caller_index)
 }
 
 pub(crate) struct Config {
@@ -365,10 +370,7 @@ impl Builder {
             );
         }
         #[cfg(feature = "tokio")]
-        if self.current_thread
-            && !self.drivers.independent
-            && (self.drivers.io || self.drivers.time)
-        {
+        if self.current_thread && !self.drivers.independent {
             return self.build_clock(config);
         }
         #[cfg(feature = "tokio")]

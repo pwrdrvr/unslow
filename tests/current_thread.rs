@@ -290,3 +290,42 @@ fn loopback_io_wakes_root_and_spawned_task() {
         assert_eq!(worker_id(), None);
     });
 }
+
+#[cfg(feature = "tokio")]
+#[test]
+fn local_runtime_keeps_rc_tasks_local_and_movable_tasks_on_unslow() {
+    let rt = unslow::runtime::LocalRuntime::new().unwrap();
+    let current = thread::current().id();
+    let outer = Rc::new(21);
+    let local = rt.spawn_local(async move {
+        assert_eq!(worker_id(), None);
+        assert_eq!(thread::current().id(), current);
+        let n = *outer;
+        spawn(async move {
+            assert_eq!(worker_id(), Some(0));
+            assert_eq!(thread::current().id(), current);
+            assert_eq!(unslow::runtime::worker_index(), Some(0));
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            n * 2
+        })
+        .await
+        .unwrap()
+    });
+    assert_eq!(rt.block_on(local).unwrap(), 42);
+    assert_eq!(rt.metrics().spawns, 1);
+    let queued = rt.spawn(pending::<()>());
+    drop(rt);
+    assert!(unslow::block_on(queued).unwrap_err().is_cancelled());
+}
+
+#[test]
+fn index_reports_driver_even_while_polling_its_root() {
+    let rt = Builder::new_current_thread().build().unwrap();
+    rt.block_on(async {
+        assert_eq!(worker_id(), None);
+        assert_eq!(unslow::runtime::worker_index(), Some(0));
+    });
+    rt.handle().block_on(async {
+        assert_eq!(unslow::runtime::worker_index(), None);
+    });
+}

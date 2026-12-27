@@ -93,6 +93,18 @@ pub fn worker_id() -> Option<usize> {
     inspect(|c| c.worker).flatten()
 }
 
+pub(crate) fn caller_index() -> Option<usize> {
+    let handle = inspect(|c| matches!(c.physical, Physical::Caller).then(|| c.handle.clone()))??;
+    if handle.core.config.workers != 0 {
+        return None;
+    }
+    #[cfg(feature = "tokio")]
+    if handle.core.caller_clock.get().is_some() {
+        return tokio::runtime::worker_index();
+    }
+    handle.core.active_caller().then_some(0)
+}
+
 pub(crate) fn current() -> Option<Handle> {
     inspect(|c| c.handle.clone())
 }

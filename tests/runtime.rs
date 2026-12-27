@@ -556,3 +556,38 @@ fn saved_waker_does_not_match_another_task_on_the_same_worker() {
     let (second, _) = block_on(rt.spawn(inspect(Some(saved)))).unwrap();
     assert_eq!(first, second);
 }
+
+#[test]
+fn panicking_poll_drops_in_unwind_and_preserves_the_original_error() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Both(std::sync::Arc<AtomicUsize>);
+    impl std::future::Future for Both {
+        type Output = ();
+        fn poll(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<()> {
+            panic!("primary poll")
+        }
+    }
+    impl Drop for Both {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+            panic!("secondary drop")
+        }
+    }
+    let rt = unslow::Builder::new_multi_thread()
+        .worker_threads(1)
+        .build()
+        .unwrap();
+    let drops = std::sync::Arc::new(AtomicUsize::new(0));
+    let err = rt.block_on(rt.spawn(Both(drops.clone()))).unwrap_err();
+    assert_eq!(
+        *err.into_panic().downcast::<&str>().unwrap(),
+        "primary poll"
+    );
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(rt.block_on(rt.spawn(async { 37 })).unwrap(), 37);
+}
