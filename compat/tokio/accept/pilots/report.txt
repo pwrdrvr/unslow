@@ -1,0 +1,25 @@
+partial completed 10 next scheduled (0, 3, 'notify', 0, 'tokio')
+fresh-partial completed 102 next scheduled (6, 0, 'connect', 0, 'unslow')
+Progress checks 64 first and last eight medians (us) 12230.0 305312.0
+Ports 144 TIME_WAIT 50 through 46093
+Blocks 0 through 7 median bind/connect/system/elapsed us per job
+shared tokio 4.4 13.059 32.049 34.152
+shared unslow 4.555 15.79 45.436 52.503
+new_ip tokio 3.789 12.83 31.889 33.201
+new_ip unslow 3.981 15.254 42.195 44.73
+fixed_port tokio 4.522 13.193 32.209 34.907
+fixed_port unslow 4.469 14.446 44.078 52.127
+Blocks 8 through 15 median bind/connect/system/elapsed us per job
+shared tokio 547.919 21.734 584.277 591.361
+shared unslow 433.351 20.157 491.059 489.4
+new_ip tokio 3.818 12.793 32.086 32.986
+new_ip unslow 4.424 16.382 50.943 54.902
+fixed_port tokio 4.501 12.87 30.227 33.936
+fixed_port unslow 4.419 14.033 43.027 46.458
+Blocks 16 through 23 median bind/connect/system/elapsed us per job
+shared tokio 618.576 25.205 671.166 671.422
+shared unslow 560.425 30.431 734.84 692.669
+new_ip tokio 3.769 13.631 29.439 33.83
+new_ip unslow 3.736 14.92 48.314 44.427
+fixed_port tokio 4.044 12.466 27.502 31.885
+fixed_port unslow 4.511 14.457 43.537 39.14

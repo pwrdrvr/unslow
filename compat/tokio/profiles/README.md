@@ -128,6 +128,12 @@ matched the [earlier sample](../../../experiments/rescue/final-asm.csv).
 This compares instruction counts and named call sites. Different binaries
 can still differ in layout, operands and performance.
 
+In a separate [application study](../accept/README.md), both engines
+completed all 393,216 ordinary connections using a bounded socket budget.
+The four-worker Unslow pool spent more CPU on async connect. Letting
+the caller drive the reactor erased much of that cost. Two earlier
+pilot timeouts and the port allocation controls are retained separately.
+
 ### The unchanged test
 
 Three workers wait synchronously on a flag. The fourth task connects to a

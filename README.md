@@ -215,6 +215,12 @@ It requires `taskdump` and `--cfg tokio_unstable` and stays out of `full`.
 A dump can trigger another poll, so use an independent timeout for a
 potentially blocked task.
 
+For serial, nonblocking sockets, try letting the caller drive I/O and
+the task queue together. In a [loopback connection test](compat/tokio/accept/README.md)
+this reduced CPU per connection by 42–50% compared with the four-worker
+Unslow pool. Tokio's own caller was still slightly cheaper. Keep long
+computations and blocking calls off that thread.
+
 For sustained socket traffic on a single queue owner, the optional
 `io_batching(true)` builder setting lets the driver briefly wait while
 the worker drains a busy queue. It defaults to off because it can delay
