@@ -3,6 +3,7 @@
 import unittest
 
 import demand
+import verify
 
 
 def point(cost, rate, p99=10):
@@ -23,6 +24,18 @@ def replay(target, pairs):
 
 
 class Demand(unittest.TestCase):
+    def test_loopback_affinity(self):
+        row = dict(masks=dict(client=[2], server=[0]))
+        self.assertEqual(verify.placement(row), "disjoint_logical")
+        row["machine"] = dict(cores=[[0, 2], [1, 3]])
+        self.assertEqual(verify.placement(row), "shared_core")
+        row["masks"]["client"] = [3]
+        self.assertEqual(verify.placement(row), "disjoint_cores")
+        row["masks"]["client"] = [0, 3]
+        self.assertEqual(verify.placement(row), "overlap")
+        proxy = dict(pooled=False, client=[4, 5], origin=[6, 7], mask=[0, 4])
+        self.assertEqual(verify.placement(proxy), "overlap")
+
     def test_more_rate_at_higher_cpu_is_reported_in_both_dimensions(self):
         rows = replay(0, [(point(100, 100), point(110, 130, 50))] * 8)
         self.assertIsNone(rows[0]["both_reached_98pct"])

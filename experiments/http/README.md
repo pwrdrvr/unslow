@@ -1,5 +1,10 @@
 # HTTP through an application, a load generator and a reverse proxy
 
+**Same-host archive.** All 10,896 trials used loopback, including
+4,912 with separate client and listener CPU masks. In the remaining
+5,984 the CPU masks overlapped. See the [placement audit](DEMAND.md#all-of-these-clients-ran-on-the-server-guest).
+Use a separate load generator host for new service comparisons.
+
 **[Read the results by load](DEMAND.md).** The uncapped runs measure
 observed rate at fixed concurrency. They do not establish sustained
 capacity. For CPU and latency at a shared target rate use the paced

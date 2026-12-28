@@ -4,6 +4,11 @@
 `unslow-http.html` and open it in a browser. It contains 8,224 launches
 in 257 comparisons. No dependencies are needed to view the results.
 
+All clients ran on the same guest as the service. **Disjoint** in
+the explorer refers to CPU affinity within one machine. The
+[placement audit](DEMAND.md#all-of-these-clients-ran-on-the-server-guest)
+explains what the shared setup can and cannot establish.
+
 **Read the badges as a joint check.** An uncapped configuration can
 serve more requests per second and still show a loss if CPU per reply
 or either tail grows too much. Fixed-rate cases have a separate label.

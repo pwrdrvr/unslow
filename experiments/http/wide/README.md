@@ -1,5 +1,10 @@
 # Two randomized runs on 32 vCPUs
 
+**Historical loopback study.** Every generator ran on its service's
+guest, including the split panels. The [affinity audit](../DEMAND.md#all-of-these-clients-ran-on-the-server-guest)
+found overlapping client and listener CPU sets in 5,984 of 8,224
+launches. Use separate hosts for new service measurements.
+
 The [replication table](REPLICATION.md) compares all 57 matched
 settings, including two paced controls, on the three machines.
 The [offline explorer](../EXPLORER.md) includes the later studies

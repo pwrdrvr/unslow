@@ -100,6 +100,25 @@ def machine(folder, revision, arch, cores):
     return dict(arch=arch, cores=topo)
 
 
+def placement(row):
+    """Compare actual client and listener affinity, not their worker counts."""
+    if "pooled" in row:
+        client, listener = set(row["client"]), set(row["mask"])
+    else:
+        client, listener = (set(row["masks"][role]) for role in ("client", "server"))
+    run.require(client and listener, "empty affinity mask")
+    if client & listener:
+        return "overlap"
+    if "machine" not in row:
+        return "disjoint_logical"
+    if any(
+        client.intersection(core) and listener.intersection(core)
+        for core in row["machine"]["cores"]
+    ):
+        return "shared_core"
+    return "disjoint_cores"
+
+
 def inventory(root, expected_files, expected=None):
     counts = Counter()
     paths = sorted(p for p in root.rglob("*.gz") if p.name.endswith((".jsonl.gz", ".rows.gz")))
@@ -116,6 +135,7 @@ def inventory(root, expected_files, expected=None):
                     continue
                 client = row["load"]
                 proxy = "pooled" in row
+                counts["loopback_" + placement(row)] += 1
                 counts["trials"] += 1
                 counts["replies"] += client["jobs"]
                 counts["warmups"] += client["warm"]
@@ -208,6 +228,7 @@ def main():
     alternatives.summarize(alternatives.save(True))
     explore.verify(explore.render(page))
     print(len(page["items"]), "offline settings verified")
+    print("All archived HTTP clients ran on the same guest as the server or proxy.")
     print("Verified archive counts")
     for name, count in sorted(results.items()):
         print(f"{name:20} {count:>12,}")

@@ -6,6 +6,34 @@ It is useful for identifying an easy switch. It misses throughput gains
 that cost more CPU. It also cannot identify sustained capacity. This
 second reading preserves the original data, pairings and verdicts.
 
+## All of these clients ran on the server guest
+
+The [verifier](verify.py) audits the saved affinity masks of the load
+generator and HTTP listener, or the proxy for Pingora. All 10,896
+launches used loopback. None measured a separately hosted client.
+
+| Guest size | Overlapping logical CPUs | Disjoint logical CPUs | Total |
+|---|---:|---:|---:|
+| 8 vCPUs | 0 | 2,672 | 2,672 |
+| 32 vCPUs | 5,984 | 2,240 | 8,224 |
+
+All 2,240 disjoint cases on the larger guests also used separate
+physical cores according to the guest topology. The smaller records
+only establish separate logical CPU numbers. Overlap permits direct
+competition for execution time. It does not count how often the
+client displaced a server thread. Disjoint masks prevent that direct
+competition but leave a shared kernel, memory system and loopback path.
+Moving to a real network introduces NIC, bandwidth and RTT limits.
+Neither CPU accounting nor subtracting client CPU removes those effects.
+
+Use these runs to study local mechanisms. A claim about a server
+under network load needs a new off-host experiment. Record the distinct
+machine identities, CPU sets, socket counts on each leg, bytes and
+driver headroom. Start with the small basket. Even 25,000 uploads/s
+at 64 KiB would require 13.1 Gbit/s of payload in one direction alone.
+Use enough separate load generators and verify the server link also
+has headroom. For a proxy, move the origin off the proxy guest too.
+
 ## The basket server at three loads
 
 The [application](wide/SERVICE.md) parses a basket, looks up prices in

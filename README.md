@@ -178,6 +178,11 @@ of 128 scheduler settings reduced CPU and elapsed time by at least 5% in
 every pair on both runs. Three met every improvement target, including
 latency. The repeat had 38 settings with a confirmed regression.
 
+**HTTP results measure loopback.** Every load generator ran on the
+same guest as its server. [CPU masks overlapped](experiments/http/DEMAND.md#all-of-these-clients-ran-on-the-server-guest)
+in 5,984 of the 8,224 larger trials. These measurements cannot establish
+capacity or tails with a separate client machine.
+
 **[Download the HTTP explorer](https://github.com/pwrdrvr/unslow/raw/refs/heads/main/experiments/http/wide/results/unslow-http.zip)** · Unzip
 and open `unslow-http.html` in a browser. It contains 8,224 HTTP
 launches on 32-vCPU Intel, AMD and Graviton3 guests. Compare two
