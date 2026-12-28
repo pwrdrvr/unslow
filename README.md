@@ -183,6 +183,10 @@ and open `unslow-http.html` in a browser. It contains 8,224 HTTP
 launches on 32-vCPU Intel, AMD and Graviton3 guests. Compare two
 randomized orders, change the stock Tokio baseline, inspect system time
 and check [connection reuse](experiments/http/EXPLORER.md).
+The [load analysis](experiments/http/DEMAND.md) separates short,
+uncapped throughput measurements from latency at the same offered rate.
+The [dispatch model](experiments/dispatch/README.md) shows when an
+extra worker can reduce queueing time.
 
 | Workload | What the measurements show |
 | --- | --- |

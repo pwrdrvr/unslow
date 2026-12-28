@@ -134,7 +134,10 @@ when needed, and otherwise a GET. Its process lifetime includes connection
 setup and teardown. The rate and percentiles come from its JSON summary.
 The CPU cost covers the whole process. With an offered rate the invocation
 adds `-q RATE --latency-correction`. These runs use the external program's
-corrected latency semantics. Avoid comparing absolute latency between
+corrected latency semantics. In the fixed-count tests the clock starts
+at [actual enqueue after the timer wakes](DEMAND.md#a-limitation-of-the-offered-rate-tests).
+It includes connection backlog but omits producer lateness before
+enqueue. Avoid comparing absolute latency between
 different generators or pacing modes. The early runner retained only p50,
 p99 and maximum from oha. The longer `sustained` follow-up and rebuilt
 client runs also retain the p99.9 field.

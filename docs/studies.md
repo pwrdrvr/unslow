@@ -24,7 +24,10 @@ accepted sockets and distinguishes the two legs of the proxy.
 The [worker-count study](../experiments/http/wide/FOLLOWUP.md)
 includes a held-out comparison for the service with eight children.
 The [longer transfer study](../experiments/http/wide/TRANSFERS.md)
-checks saturation and fixed-rate demand with independent socket counters.
+checks uncapped and fixed-rate demand with independent socket counters.
+The [load analysis](../experiments/http/DEMAND.md) separates uncapped
+rate from cost and latency at the same demand. A [small Lean model](../experiments/dispatch/README.md)
+shows how a ready queue can stall even when CPU is available.
 
 The [Tokio compatibility check](../compat/tokio/README.md) runs unchanged
 application and test sources with a dependency alias. On Linux, the

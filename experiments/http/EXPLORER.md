@@ -4,6 +4,11 @@
 `unslow-http.html` and open it in a browser. It contains 8,224 launches
 in 257 comparisons. No dependencies are needed to view the results.
 
+**Read the badges as a joint check.** An uncapped configuration can
+serve more requests per second and still show a loss if CPU per reply
+or either tail grows too much. Fixed-rate cases have a separate label.
+Use the [load analysis](DEMAND.md) to evaluate each outcome on its own.
+
 [![Unslow and Tokio serving a basket request on the Intel guest](wide/results/explorer.png)](https://github.com/pwrdrvr/unslow/raw/refs/heads/main/experiments/http/wide/results/unslow-http.zip)
 
 To verify the archive and generate your own copy, run these commands

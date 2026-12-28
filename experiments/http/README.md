@@ -1,5 +1,10 @@
 # HTTP through an application, a load generator and a reverse proxy
 
+**[Read the results by load](DEMAND.md).** The uncapped runs measure
+observed rate at fixed concurrency. They do not establish sustained
+capacity. For CPU and latency at a shared target rate use the paced
+comparisons and check the timestamp limitations before interpreting tails.
+
 **[Download the offline explorer](https://github.com/pwrdrvr/unslow/raw/refs/heads/main/experiments/http/wide/results/unslow-http.zip)**
 and open `unslow-http.html` after unzipping. [Preview and usage](EXPLORER.md)
 cover 257 configurations on the 32-vCPU guests. For the effect
