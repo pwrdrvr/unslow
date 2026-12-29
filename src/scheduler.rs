@@ -1105,21 +1105,110 @@ impl Core {
 }
 
 // A single coordinator samples dequeue progress. There is no per-poll clock
-// read for detecting a stall. A changed sequence always resets the observation.
+// read for detecting a stall. A changed sequence resets the current poll
+// timestamp while retaining recent slow-poll pace so a freshly rolled-over
+// long poll does not look like a fast progressing rescue target.
 #[derive(Clone, Copy)]
 struct Observation {
     turn: u64,
     since: Instant,
+    pace: Duration,
+    recovery: Duration,
+    polling: bool,
+    proven: bool,
+    stalled: bool,
 }
 
 impl Observation {
-    fn stalled(&mut self, q: &Queue, now: Instant, threshold: Duration) -> bool {
-        if !q.driver_polling || self.turn != q.stats.polls {
+    fn new(now: Instant) -> Self {
+        Self {
+            turn: 0,
+            since: now,
+            pace: Duration::ZERO,
+            recovery: Duration::ZERO,
+            polling: false,
+            proven: false,
+            stalled: false,
+        }
+    }
+
+    fn observe(
+        &mut self,
+        q: &Queue,
+        now: Instant,
+        threshold: Duration,
+    ) -> (bool, bool, Option<Duration>) {
+        if !q.active || !q.driver_polling {
+            let advanced = self.turn != q.stats.polls;
             self.turn = q.stats.polls;
             self.since = now;
-            return false;
+            if !q.active {
+                self.pace = Duration::ZERO;
+            }
+            self.recovery = Duration::ZERO;
+            self.polling = false;
+            self.proven = false;
+            self.stalled = false;
+            return (advanced, false, None);
         }
-        now.saturating_duration_since(self.since) >= threshold
+        let delta = q.stats.polls.wrapping_sub(self.turn);
+        if !self.polling {
+            // Woke from idle or a reserve handoff. Wait for a subsequent scan
+            // to confirm sustained progress so a brief short burst followed by
+            // a long poll does not immediately qualify as a fast target.
+            self.turn = q.stats.polls;
+            self.since = now;
+            self.recovery = Duration::ZERO;
+            self.polling = true;
+            self.proven = false;
+            self.stalled = false;
+            return (delta != 0, false, None);
+        }
+        let elapsed = now.saturating_duration_since(self.since);
+        if delta != 0 {
+            let mut finished_slow = None;
+            if self.stalled {
+                // Keep the full stalled duration even if brief short work ran
+                // between two long polls before this scan.
+                self.pace = elapsed.max(self.pace / 2);
+                self.recovery = Duration::ZERO;
+                finished_slow = Some(elapsed);
+            } else {
+                let avg = elapsed / delta.clamp(1, u64::from(u32::MAX)) as u32;
+                if avg >= threshold {
+                    self.pace = avg.max(self.pace / 2);
+                    self.recovery = Duration::ZERO;
+                    finished_slow = Some(avg);
+                } else if self.pace >= threshold {
+                    // Decay pace by elapsed non-stalled time rather than scan
+                    // count so small check intervals cannot clear a long-poll
+                    // pace during a brief short-task burst.
+                    self.recovery = self.recovery.saturating_add(elapsed);
+                    if self.recovery >= threshold {
+                        self.recovery = Duration::ZERO;
+                        let decayed = self.pace / 2;
+                        self.pace = if decayed < threshold {
+                            Duration::ZERO
+                        } else {
+                            decayed
+                        };
+                    }
+                } else {
+                    self.pace = Duration::ZERO;
+                    self.recovery = Duration::ZERO;
+                }
+            }
+            self.turn = q.stats.polls;
+            self.since = now;
+            self.proven = true;
+            self.stalled = false;
+            return (true, false, finished_slow);
+        }
+        let stalled = elapsed >= threshold;
+        if stalled {
+            self.stalled = true;
+        }
+        (false, stalled, None)
     }
 }
 
@@ -1136,21 +1225,21 @@ struct Balancer {
     // lane. None denotes a former receiver that has already drained.
     fallback: Vec<(usize, Option<u64>)>,
     requests: Vec<Request>,
+    // Exponentially smoothed duration of recently completed slow polls across
+    // turning-over lanes so permanently stuck lanes cannot poison the slow
+    // fallback threshold.
+    pool_pace: Duration,
 }
 
 impl Balancer {
     fn new(owners: usize) -> Self {
+        let now = Instant::now();
         Self {
-            observed: vec![
-                Observation {
-                    turn: 0,
-                    since: Instant::now()
-                };
-                owners
-            ],
+            observed: vec![Observation::new(now); owners],
             idle: Vec::with_capacity(owners),
             fallback: Vec::with_capacity(owners),
             requests: Vec::with_capacity(owners),
+            pool_pace: Duration::ZERO,
         }
     }
 
@@ -1160,6 +1249,8 @@ impl Balancer {
         self.idle.clear();
         self.fallback.clear();
         let mut progressing = None;
+        let mut slow: Option<(Duration, usize, usize)> = None;
+        let mut any_slow_pace = false;
         let config = &core.config;
         for lane in &core.lanes {
             let Ok(mut q) = lane.queue.try_lock() else {
@@ -1169,8 +1260,16 @@ impl Balancer {
             if q.active && lane.pending.load(Acquire) {
                 lane.receive(&mut q, false);
             }
-            let advanced = self.observed[lane.id].turn != q.stats.polls;
-            let stalled = self.observed[lane.id].stalled(&q, now, config.stall);
+            let (advanced, stalled, finished_slow) =
+                self.observed[lane.id].observe(&q, now, config.stall);
+            if let Some(dur) = finished_slow {
+                self.pool_pace = if self.pool_pace.is_zero() {
+                    dur
+                } else {
+                    let capped = dur.min(self.pool_pace.saturating_mul(4));
+                    (self.pool_pace / 8).saturating_mul(7) + capped / 8
+                };
+            }
             q.sample(now, config.delay);
             if q.closed {
                 continue;
@@ -1187,6 +1286,7 @@ impl Balancer {
             }
             // Short jobs can publish the next admission just as a poll
             // ends. Keep the ordinary timed checks through those gaps.
+            any_slow_pace |= self.observed[lane.id].pace >= config.stall;
             quiet &= stalled
                 && q.depth() == 0
                 && now.saturating_duration_since(self.observed[lane.id].since)
@@ -1217,12 +1317,21 @@ impl Balancer {
                     });
                 }
             } else {
-                // A busy receiver may be the only way out. During its
-                // lease consider it only after observing a new turn.
-                if (!leased || (q.received && advanced))
-                    && progressing.is_none_or(|(n, _)| q.depth() < n)
-                {
-                    progressing = Some((q.depth(), lane.id));
+                // A busy receiver may be the only way out. During its lease
+                // consider it only after observing a new turn, and require
+                // proven poll completion rather than a fresh rollover into
+                // another long poll.
+                let obs = self.observed[lane.id];
+                if obs.proven && (!leased || (q.received && advanced)) {
+                    if obs.pace < config.stall {
+                        if progressing.is_none_or(|(n, _)| q.depth() < n) {
+                            progressing = Some((q.depth(), lane.id));
+                        }
+                    } else if advanced
+                        && slow.is_none_or(|(p, n, _)| (obs.pace, q.depth()) < (p, n))
+                    {
+                        slow = Some((obs.pace, q.depth(), lane.id));
+                    }
                 }
                 if leased {
                     continue;
@@ -1241,6 +1350,9 @@ impl Balancer {
                 }
             }
         }
+        if !any_slow_pace {
+            self.pool_pace = Duration::ZERO;
+        }
         // Stalled polls have priority. A busy-but-progressing lane may accept
         // a rescue if no idle owner remains. Ordinary balancing only uses idle owners.
         for stall in [true, false] {
@@ -1256,8 +1368,22 @@ impl Balancer {
                     self.fallback
                         .pop()
                         .or_else(|| progressing.take().map(|(_, id)| (id, None)))
+                        .or_else(|| {
+                            let (pace, _, id) = slow?;
+                            let age =
+                                now.saturating_duration_since(self.observed[request.source].since);
+                            if age >= self.pool_pace.max(pace).saturating_mul(6) {
+                                slow = None;
+                                Some((id, None))
+                            } else {
+                                None
+                            }
+                        })
                 });
                 let Some((destination, reserve_turn)) = destination else {
+                    if stall && slow.is_some() {
+                        continue;
+                    }
                     break;
                 };
                 Self::transfer(core, request, destination, reserve_turn, now);
@@ -1474,5 +1600,7 @@ mod cooldown_tests {
     }
 }
 
+#[cfg(test)]
+mod balance_tests;
 #[cfg(test)]
 mod quiet_tests;
