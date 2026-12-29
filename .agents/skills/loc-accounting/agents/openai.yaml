@@ -1,0 +1,3 @@
+interface:
+  display_name: "Unslow LOC Accounting"
+  short_description: "Compare Unslow, Rayon and Tokio product and test SLOC"
