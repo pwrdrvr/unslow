@@ -1111,6 +1111,8 @@ impl Core {
 #[derive(Clone, Copy)]
 struct Observation {
     turn: u64,
+    activations: u64,
+    handoffs: u64,
     since: Instant,
     pace: Duration,
     recovery: Duration,
@@ -1123,6 +1125,8 @@ impl Observation {
     fn new(now: Instant) -> Self {
         Self {
             turn: 0,
+            activations: 0,
+            handoffs: 0,
             since: now,
             pace: Duration::ZERO,
             recovery: Duration::ZERO,
@@ -1138,15 +1142,33 @@ impl Observation {
         now: Instant,
         threshold: Duration,
     ) -> (bool, bool, Option<Duration>) {
-        if !q.active || !q.driver_polling {
+        if !q.active || self.activations != q.stats.activations {
+            // Either currently idle or went idle and reactivated since our
+            // last scan (e.g. while the coordinator was parked or contended).
+            // Never attribute an idle gap to poll pace or skip confirmation.
             let advanced = self.turn != q.stats.polls;
             self.turn = q.stats.polls;
+            self.activations = q.stats.activations;
+            self.handoffs = q.stats.handoffs;
             self.since = now;
-            if !q.active {
-                self.pace = Duration::ZERO;
-            }
+            self.pace = Duration::ZERO;
             self.recovery = Duration::ZERO;
-            self.polling = false;
+            self.polling = q.active && q.driver_polling;
+            self.proven = false;
+            self.stalled = false;
+            return (advanced, false, None);
+        }
+        if self.handoffs != q.stats.handoffs || !q.driver_polling {
+            // A reserve handoff switched drivers between scans (or the driver
+            // is not currently polling). Retain slow-poll pace for the lane
+            // while holding confirmation and avoiding a bogus completion sample
+            // from the still-blocked superseded driver.
+            let advanced = self.turn != q.stats.polls;
+            self.turn = q.stats.polls;
+            self.handoffs = q.stats.handoffs;
+            self.since = now;
+            self.recovery = Duration::ZERO;
+            self.polling = q.driver_polling;
             self.proven = false;
             self.stalled = false;
             return (advanced, false, None);
@@ -1229,6 +1251,9 @@ struct Balancer {
     // turning-over lanes so permanently stuck lanes cannot poison the slow
     // fallback threshold.
     pool_pace: Duration,
+    // Rotating start lane for single-slot slow rescues so lower-indexed
+    // blocked lanes cannot starve higher-indexed blocked lanes.
+    slow_cursor: usize,
 }
 
 impl Balancer {
@@ -1240,6 +1265,7 @@ impl Balancer {
             fallback: Vec::with_capacity(owners),
             requests: Vec::with_capacity(owners),
             pool_pace: Duration::ZERO,
+            slow_cursor: 0,
         }
     }
 
@@ -1250,7 +1276,6 @@ impl Balancer {
         self.fallback.clear();
         let mut progressing = None;
         let mut slow: Option<(Duration, usize, usize)> = None;
-        let mut any_slow_pace = false;
         let config = &core.config;
         for lane in &core.lanes {
             let Ok(mut q) = lane.queue.try_lock() else {
@@ -1286,7 +1311,6 @@ impl Balancer {
             }
             // Short jobs can publish the next admission just as a poll
             // ends. Keep the ordinary timed checks through those gaps.
-            any_slow_pace |= self.observed[lane.id].pace >= config.stall;
             quiet &= stalled
                 && q.depth() == 0
                 && now.saturating_duration_since(self.observed[lane.id].since)
@@ -1350,16 +1374,20 @@ impl Balancer {
                 }
             }
         }
-        if !any_slow_pace {
+        // Check all observations (including lock-contended lanes) so transient
+        // contention cannot wipe `pool_pace` and bypass Winsorization.
+        if !self.observed.iter().any(|o| o.pace >= config.stall) {
             self.pool_pace = Duration::ZERO;
         }
         // Stalled polls have priority. A busy-but-progressing lane may accept
         // a rescue if no idle owner remains. Ordinary balancing only uses idle owners.
         for stall in [true, false] {
-            for request in self
+            let mut first_unserved = None;
+            for (idx, request) in self
                 .requests
                 .iter()
-                .filter(|r| (r.reason == Reason::Stall) == stall)
+                .enumerate()
+                .filter(|(_, r)| (r.reason == Reason::Stall) == stall)
             {
                 let destination = self.idle.pop().map(|id| (id, None)).or_else(|| {
                     if !stall {
@@ -1368,25 +1396,32 @@ impl Balancer {
                     self.fallback
                         .pop()
                         .or_else(|| progressing.take().map(|(_, id)| (id, None)))
-                        .or_else(|| {
-                            let (pace, _, id) = slow?;
-                            let age =
-                                now.saturating_duration_since(self.observed[request.source].since);
-                            if age >= self.pool_pace.max(pace).saturating_mul(6) {
-                                slow = None;
-                                Some((id, None))
-                            } else {
-                                None
-                            }
-                        })
                 });
                 let Some((destination, reserve_turn)) = destination else {
-                    if stall && slow.is_some() {
-                        continue;
+                    if stall {
+                        first_unserved = Some(idx);
                     }
                     break;
                 };
                 Self::transfer(core, request, destination, reserve_turn, now);
+            }
+            if stall
+                && let Some(start) = first_unserved
+                && let Some((pace, _, destination)) = slow
+            {
+                let owners = core.lanes.len();
+                let limit = self.pool_pace.max(pace).saturating_mul(6);
+                if let Some(request) = self.requests[start..]
+                    .iter()
+                    .filter(|r| {
+                        r.reason == Reason::Stall
+                            && now.saturating_duration_since(self.observed[r.source].since) >= limit
+                    })
+                    .min_by_key(|r| (r.source + owners - self.slow_cursor) % owners)
+                {
+                    self.slow_cursor = (request.source + 1) % owners;
+                    Self::transfer(core, request, destination, None, now);
+                }
             }
         }
         quiet

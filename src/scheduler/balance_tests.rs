@@ -80,10 +80,16 @@ fn observation_matches_exact_stall_oracle_and_wraparound_invariance() {
         let mut q_wrap = Queue::default();
         let offset = u64::MAX - 5;
         q_wrap.stats.polls = offset;
+        q_wrap.stats.activations = offset;
+        q_wrap.stats.handoffs = offset;
         obs_wrap.turn = offset;
+        obs_wrap.activations = offset;
+        obs_wrap.handoffs = offset;
 
         // Independent simpler oracle for the stall predicate.
         let mut oracle_turn = 0u64;
+        let mut oracle_activations = 0u64;
+        let mut oracle_handoffs = 0u64;
         let mut oracle_since = base;
         let mut now = base;
 
@@ -97,7 +103,8 @@ fn observation_matches_exact_stall_oracle_and_wraparound_invariance() {
             };
             now += Duration::from_micros(dt_us);
 
-            match rng.range(6) {
+            let was_active = q.active;
+            match rng.range(8) {
                 0 => {
                     // Idle
                     q.active = false;
@@ -105,12 +112,18 @@ fn observation_matches_exact_stall_oracle_and_wraparound_invariance() {
                 }
                 1 => {
                     // Active, not yet polling (handoff / wake)
+                    if !was_active {
+                        q.stats.activations = q.stats.activations.wrapping_add(1);
+                    }
                     q.active = true;
                     q.driver_polling = false;
                 }
                 2 => {
                     // Stay polling on the same turn if already polling; otherwise
                     // starting a poll always increments `polls` (as in `Lane::next`).
+                    if !was_active {
+                        q.stats.activations = q.stats.activations.wrapping_add(1);
+                    }
                     if !q.driver_polling {
                         q.stats.polls = q.stats.polls.wrapping_add(1);
                     }
@@ -119,16 +132,39 @@ fn observation_matches_exact_stall_oracle_and_wraparound_invariance() {
                 }
                 3 => {
                     // Advance by 1 poll
+                    if !was_active {
+                        q.stats.activations = q.stats.activations.wrapping_add(1);
+                    }
                     q.active = true;
                     q.driver_polling = true;
                     q.stats.polls = q.stats.polls.wrapping_add(1);
                 }
                 4 => {
                     // Advance by burst
+                    if !was_active {
+                        q.stats.activations = q.stats.activations.wrapping_add(1);
+                    }
                     let burst = (rng.range(32) + 2) as u64;
                     q.active = true;
                     q.driver_polling = true;
                     q.stats.polls = q.stats.polls.wrapping_add(burst);
+                }
+                5 => {
+                    // Unseen idle -> active cycle between scans
+                    q.active = true;
+                    q.driver_polling = true;
+                    q.stats.activations = q.stats.activations.wrapping_add(1);
+                    q.stats.polls = q.stats.polls.wrapping_add((rng.range(8) + 1) as u64);
+                }
+                6 => {
+                    // Unseen reserve handoff between scans
+                    if !was_active {
+                        q.stats.activations = q.stats.activations.wrapping_add(1);
+                    }
+                    q.active = true;
+                    q.driver_polling = true;
+                    q.stats.handoffs = q.stats.handoffs.wrapping_add(1);
+                    q.stats.polls = q.stats.polls.wrapping_add((rng.range(8) + 1) as u64);
                 }
                 _ => {
                     // Advance while going idle
@@ -140,9 +176,18 @@ fn observation_matches_exact_stall_oracle_and_wraparound_invariance() {
             q_wrap.active = q.active;
             q_wrap.driver_polling = q.driver_polling;
             q_wrap.stats.polls = q.stats.polls.wrapping_add(offset);
+            q_wrap.stats.activations = q.stats.activations.wrapping_add(offset);
+            q_wrap.stats.handoffs = q.stats.handoffs.wrapping_add(offset);
 
-            let oracle_stalled = if !q.active || !q.driver_polling || oracle_turn != q.stats.polls {
+            let oracle_stalled = if !q.active
+                || !q.driver_polling
+                || oracle_turn != q.stats.polls
+                || oracle_activations != q.stats.activations
+                || oracle_handoffs != q.stats.handoffs
+            {
                 oracle_turn = q.stats.polls;
+                oracle_activations = q.stats.activations;
+                oracle_handoffs = q.stats.handoffs;
                 oracle_since = now;
                 false
             } else {
@@ -232,15 +277,73 @@ fn rapid_scans_during_short_burst_cannot_prematurely_clear_slow_pace() {
 }
 
 #[test]
+fn idle_gap_across_parked_coordinator_does_not_poison_pace_or_bypass_confirmation() {
+    // When all lanes go idle and the coordinator parks (or a single lane
+    // cycles idle -> active between scans), observe() never sees `!q.active`.
+    // Tracking `q.stats.activations` must still reset pace/stalled, avoid
+    // emitting the idle gap as `finished_slow`, and require confirmation.
+    let stall = Duration::from_micros(500);
+    for stalled_before_idle in [false, true] {
+        let mut now = Instant::now();
+        let mut obs = Observation::new(now);
+        let mut q = Queue {
+            active: true,
+            driver_polling: true,
+            ..Queue::default()
+        };
+        q.stats.activations = 1;
+        q.stats.polls = 1;
+
+        assert_eq!(obs.observe(&q, now, stall), (true, false, None));
+        if stalled_before_idle {
+            now += Duration::from_millis(5);
+            assert_eq!(obs.observe(&q, now, stall), (false, true, None));
+        }
+
+        // Lane goes idle, coordinator parks for 10 minutes, then lane
+        // reactivates and runs 1 or more polls before the next scan.
+        now += Duration::from_secs(600);
+        q.stats.activations += 1;
+        q.stats.polls += 5;
+        let (advanced, stalled, finished) = obs.observe(&q, now, stall);
+        assert!(advanced && !stalled);
+        assert_eq!(
+            finished, None,
+            "stalled_before_idle={stalled_before_idle}: idle gap emitted bogus finished_slow"
+        );
+        assert_eq!(
+            obs.pace,
+            Duration::ZERO,
+            "stalled_before_idle={stalled_before_idle}: idle gap poisoned Observation::pace"
+        );
+        assert!(
+            !obs.proven,
+            "stalled_before_idle={stalled_before_idle}: idle gap bypassed confirmation scan"
+        );
+
+        // A follow-up fast scan confirms healthy progress.
+        now += Duration::from_micros(250);
+        q.stats.polls += 10;
+        let (advanced, stalled, finished) = obs.observe(&q, now, stall);
+        assert!(advanced && !stalled && finished.is_none());
+        assert!(obs.proven && obs.pace == Duration::ZERO);
+    }
+}
+
+#[test]
 fn handoff_preserves_slow_pace_and_requires_subsequent_scan_confirmation() {
+    // Exercise a real `Queue::handoff` followed immediately by the reserve
+    // polling before the next scan (NO synthetic `driver_polling = false` scan).
     let stall = Duration::from_micros(500);
     let mut now = Instant::now();
     let mut obs = Observation::new(now);
     let mut q = Queue {
         active: true,
         driver_polling: true,
+        superseded: vec![false, false],
         ..Queue::default()
     };
+    q.stats.activations = 1;
     q.stats.polls = 1;
 
     obs.observe(&q, now, stall);
@@ -248,26 +351,97 @@ fn handoff_preserves_slow_pace_and_requires_subsequent_scan_confirmation() {
     assert!(obs.observe(&q, now, stall).1);
     now += Duration::from_millis(9);
     q.stats.polls = 2;
-    obs.observe(&q, now, stall);
-    assert!(obs.pace >= Duration::from_millis(9));
+    let (_, _, finished) = obs.observe(&q, now, stall);
+    assert!(finished.is_some());
+    let prior_pace = obs.pace;
+    assert!(prior_pace >= Duration::from_millis(9));
 
-    // Simulate reserve handoff: queue stays active, driver_polling briefly false.
-    now += Duration::from_micros(250);
-    q.driver_polling = false;
-    obs.observe(&q, now, stall);
-    assert!(!obs.proven);
-    assert!(obs.pace >= Duration::from_millis(9));
-
-    // Reserve runs 10 fast polls and immediately enters another long poll.
-    now += Duration::from_micros(250);
+    // Poll #2 now stalls for 3 seconds (e.g., an empty stalled lane later
+    // handed off via fallback or a late child), then hands off to slot 1 and
+    // slot 1 immediately runs 10 fast polls and enters another long poll—all
+    // before the next coordinator scan.
+    now += Duration::from_secs(3);
+    assert!(obs.observe(&q, now, stall).1);
+    q.handoff(1);
     q.driver_polling = true;
     q.stats.polls += 10;
-    obs.observe(&q, now, stall);
+
+    now += Duration::from_micros(250);
+    let (advanced, stalled, finished) = obs.observe(&q, now, stall);
+    assert!(advanced && !stalled);
+    assert_eq!(
+        finished, None,
+        "reserve handoff must not emit superseded driver stall time as finished_slow"
+    );
     assert!(
         !obs.proven,
-        "first scan after handoff must not mark lane as proven fast"
+        "first scan after real reserve handoff must not mark lane as proven fast"
     );
-    assert!(obs.pace >= Duration::from_millis(9));
+    assert_eq!(
+        obs.pace, prior_pace,
+        "reserve handoff must preserve prior pace without poisoning it with superseded stall time"
+    );
+}
+
+#[test]
+fn lock_contention_on_slow_lane_preserves_pool_pace_and_winsorization() {
+    let cfg = sim_config(
+        2,
+        2,
+        Duration::from_micros(250),
+        Duration::from_micros(500),
+        Duration::from_millis(1),
+    );
+    let core = Core::new(
+        cfg,
+        #[cfg(feature = "rt")]
+        None,
+    );
+    let mut now = Instant::now();
+    let mut balancer = Balancer::new(2);
+
+    // Put both lanes into active polling.
+    for lane in &core.lanes {
+        let mut q = lock(&lane.queue);
+        lane.start(&mut q);
+        q.driver_polling = true;
+        q.stats.polls = 1;
+    }
+    balancer.check(&core, now);
+
+    // Lane 1 completes a 10 ms slow poll, establishing pool_pace = 10 ms.
+    now += Duration::from_millis(1);
+    balancer.check(&core, now);
+    now += Duration::from_millis(9);
+    lock(&core.lanes[1].queue).stats.polls = 2;
+    balancer.check(&core, now);
+    assert_eq!(balancer.pool_pace, Duration::from_millis(10));
+
+    // Lane 0 stalls for 3 seconds. On the scan right before Lane 0 finishes,
+    // Lane 1's queue lock is contended (`try_lock` fails). `pool_pace` must
+    // NOT be wiped to zero.
+    now += Duration::from_secs(3);
+    {
+        let _contended = lock(&core.lanes[1].queue);
+        balancer.check(&core, now);
+    }
+    assert_eq!(
+        balancer.pool_pace,
+        Duration::from_millis(10),
+        "lock contention on the sole slow lane wiped Balancer::pool_pace"
+    );
+
+    // When Lane 0 completes its 3 s poll on the next scan, Winsorization must
+    // still cap its contribution at 4x pool_pace.
+    now += Duration::from_micros(250);
+    lock(&core.lanes[0].queue).stats.polls = 2;
+    balancer.check(&core, now);
+    assert!(
+        balancer.pool_pace < Duration::from_millis(20),
+        "pool_pace bypassed Winsorization after contention: {:?}",
+        balancer.pool_pace
+    );
+    core.close();
 }
 
 // =========================================================================
@@ -785,6 +959,15 @@ fn sim_permanently_blocked_owner_after_huge_prior_poll_still_rescues_promptly() 
     let after_3s = sim.now + Duration::from_secs(3) + Duration::from_millis(2);
     sim.run_until(after_3s);
 
+    // Falsifies removing the 4x Winsorization cap: without the cap, two 3 s
+    // completions push an un-Winsorized 7/8 EWMA to ~670 ms; with the cap it
+    // stays below 25 ms.
+    assert!(
+        sim.balancer.pool_pace < Duration::from_millis(30),
+        "outlier 3 s polls escaped 4x Winsorization cap: pool_pace={:?}",
+        sim.balancer.pool_pace
+    );
+
     // Spawn a short task behind permanently blocked Owner 0.
     sim.spawn_on(
         0,
@@ -795,8 +978,9 @@ fn sim_permanently_blocked_owner_after_huge_prior_poll_still_rescues_promptly() 
         },
     );
 
-    // Must rescue well within 250 ms (NOT 6 * 3 s = 18 s!).
-    let deadline = sim.now + Duration::from_millis(250);
+    // Tighten to 130 ms (Winsorized rescue finishes at ~100 ms; un-Winsorized
+    // takes ~250 ms and fails this bound).
+    let deadline = sim.now + Duration::from_millis(130);
     sim.run_until(deadline);
 
     sim.assert_conservation();
@@ -804,6 +988,146 @@ fn sim_permanently_blocked_owner_after_huge_prior_poll_still_rescues_promptly() 
         sim.completed_shorts(),
         1,
         "stale 3 s pace prevented 10 ms peer from rescuing permanently blocked owner"
+    );
+    sim.close();
+}
+
+#[test]
+fn sim_slow_rescue_is_fair_across_multiple_permanently_blocked_lanes() {
+    // Regression for slow-rescue starvation:
+    // Owners 0 and 2 are permanently blocked while Owner 1 runs finite 10 ms
+    // polls. Continuous arrivals on Owner 0 must not starve Owner 2's queued
+    // short task.
+    let cfg = sim_config(
+        3,
+        3,
+        Duration::from_micros(250),
+        Duration::from_micros(500),
+        Duration::from_millis(1),
+    );
+    let mut sim = Sim::new(cfg, 5150);
+
+    sim.spawn_on(0, TaskBehavior::Blocked { first_dur: None });
+    sim.spawn_on(2, TaskBehavior::Blocked { first_dur: None });
+    sim.spawn_on(
+        1,
+        TaskBehavior::LongLoop {
+            min_dur: Duration::from_millis(10),
+            max_dur: Duration::from_millis(10),
+            burst_yields: 0,
+            burst_left: 0,
+            in_long: false,
+        },
+    );
+
+    // Establish Owner 1's 10 ms pace and let Owners 0 and 2 become eligible.
+    let warm = sim.now + Duration::from_millis(75);
+    sim.run_until(warm);
+
+    // Queue a target short task on higher-indexed blocked Owner 2.
+    let target_id = sim.spawn_on(
+        2,
+        TaskBehavior::Short {
+            duration: Duration::from_micros(20),
+            yields: 0,
+            completed_at: None,
+        },
+    );
+
+    // Continuously feed Owner 0 every 4 ms (faster than Owner 1's 10 ms cadence)
+    // so Owner 0 is present in `self.requests` ahead of Owner 2 on every single
+    // slow-peer completion.
+    for _ in 0..10 {
+        sim.spawn_on(
+            0,
+            TaskBehavior::Short {
+                duration: Duration::from_micros(20),
+                yields: 0,
+                completed_at: None,
+            },
+        );
+        let next = sim.now + Duration::from_millis(4);
+        sim.run_until(next);
+    }
+
+    sim.assert_conservation();
+    assert!(
+        matches!(
+            sim.tasks.get(&target_id),
+            Some(TaskBehavior::Short {
+                completed_at: Some(_),
+                ..
+            })
+        ),
+        "higher-indexed permanently blocked Owner 2 was starved by Owner 0"
+    );
+    sim.close();
+}
+
+#[test]
+fn sim_reserve_handoff_does_not_poison_pool_pace_or_bypass_confirmation() {
+    // Owner 0 (2 slots: driver + 1 reserve) stays blocked with an empty queue
+    // for 2 s while Owner 1 runs 10 ms polls. When a short task arrives on
+    // Owner 0 and triggers a local reserve handoff in `Balancer::check`, the
+    // reserve runs immediately before the next scan; `pool_pace` must stay at
+    // ~10 ms and the reserve must not be marked `proven` on the first scan.
+    let cfg = sim_config(
+        2,
+        3, // Owner 0 gets 2 slots (0, 2); Owner 1 gets 1 slot (1).
+        Duration::from_micros(250),
+        Duration::from_micros(500),
+        Duration::from_millis(1),
+    );
+    let mut sim = Sim::new(cfg, 4242);
+
+    sim.spawn_on(0, TaskBehavior::Blocked { first_dur: None });
+    sim.spawn_on(
+        1,
+        TaskBehavior::LongLoop {
+            min_dur: Duration::from_millis(10),
+            max_dur: Duration::from_millis(10),
+            burst_yields: 0,
+            burst_left: 0,
+            in_long: false,
+        },
+    );
+
+    // Let Owner 0 sit stalled for 500 ms while Owner 1 establishes 10 ms pace.
+    let wait_end = sim.now + Duration::from_millis(500);
+    sim.run_until(wait_end);
+    assert!(
+        sim.balancer.pool_pace >= Duration::from_millis(9)
+            && sim.balancer.pool_pace <= Duration::from_millis(12),
+        "unexpected baseline pool_pace: {:?}",
+        sim.balancer.pool_pace
+    );
+
+    // Submit a long task behind blocked Owner 0 so the reserve hands off and
+    // stays active+polling on the very next scan.
+    sim.spawn_on(
+        0,
+        TaskBehavior::LongLoop {
+            min_dur: Duration::from_millis(20),
+            max_dur: Duration::from_millis(20),
+            burst_yields: 0,
+            burst_left: 0,
+            in_long: false,
+        },
+    );
+
+    // Step across the handoff scan and the first post-handoff scan.
+    let after_handoff = sim.now + Duration::from_micros(750);
+    sim.run_until(after_handoff);
+
+    assert_eq!(lock(&sim.core.lanes[0].queue).stats.handoffs, 1);
+    assert!(
+        !sim.balancer.observed[0].proven,
+        "reserve was marked proven immediately on first post-handoff scan"
+    );
+    assert!(
+        sim.balancer.pool_pace <= Duration::from_millis(12),
+        "reserve handoff poisoned pool_pace with superseded 500 ms stall: {:?}",
+        sim.balancer.pool_pace
     );
     sim.close();
 }
